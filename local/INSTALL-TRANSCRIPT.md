@@ -5,7 +5,7 @@ compose project, `setup --yes` (the one yes; it never approves hooks), then `doc
 the Fluxor API stopped. The only red on a healthy install is "hooks are consented", because consent is yours to give
 with `fluxor-sync approve`.
 
-Not walked yet: macOS and Windows PowerShell.
+The same check passed on macOS with locally built images on December 12, 2026. Windows PowerShell remains unverified.
 
 ```text
 setup will do exactly this:
