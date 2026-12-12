@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /** card://JAVA-286. Nothing cascades: a pack's files and attachments go before the pack. */
@@ -20,6 +21,7 @@ public class JdbcPackRepository implements PackRepository {
 
     private static final String PACK_COLUMNS = "p.id, p.account_id, p.pack_id, p.role, p.form_version, "
             + "p.profile_version, p.statement_version, p.published_at";
+    private static final String ROLE_SCOPE = "account_id = ? and role = ?";
     private static final List<String> DELETE_PACKS = List.of(
             "delete from fluxor_pack_project where pack in (select id from fluxor_pack where %s)",
             "delete from fluxor_pack_file where pack in (select id from fluxor_pack where %s)",
@@ -117,7 +119,11 @@ public class JdbcPackRepository implements PackRepository {
 
     @Override
     public void deleteRole(UUID accountId, String role) {
-        deleteWhere("account_id = ? and role = ?", accountId, role);
+        deleteWhere(ROLE_SCOPE, accountId, role);
+    }
+
+    static void deleteRole(Connection connection, UUID accountId, String role) throws SQLException {
+        deleteWhere(connection, ROLE_SCOPE, accountId, role);
     }
 
     /** Deletes the matching packs with their files and attachments, together; returns how many packs went. */
@@ -125,14 +131,7 @@ public class JdbcPackRepository implements PackRepository {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
-                int deleted = 0;
-                for (String template : DELETE_PACKS) {
-                    try (PreparedStatement statement = connection.prepareStatement(template.formatted(where))) {
-                        statement.setObject(1, accountId);
-                        statement.setString(2, value);
-                        deleted = statement.executeUpdate();
-                    }
-                }
+                int deleted = deleteWhere(connection, where, accountId, value);
                 connection.commit();
                 return deleted;
             } catch (SQLException ex) {
@@ -141,6 +140,39 @@ public class JdbcPackRepository implements PackRepository {
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("Unable to delete packs (" + value + ")", ex);
+        }
+    }
+
+    private static int deleteWhere(Connection connection, String where, UUID accountId, String value)
+            throws SQLException {
+        int deleted = 0;
+        for (String template : DELETE_PACKS) {
+            try (PreparedStatement statement = connection.prepareStatement(template.formatted(where))) {
+                statement.setObject(1, accountId);
+                statement.setString(2, value);
+                deleted = statement.executeUpdate();
+            }
+        }
+        return deleted;
+    }
+
+    @Override
+    public Optional<String> findFile(UUID accountId, String role, String packId, String statementVersion, String path) {
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "select f.content from fluxor_pack_file f join fluxor_pack p on p.id = f.pack "
+                                + "where p.account_id = ? and p.role = ? and p.pack_id = ? "
+                                + "and p.statement_version = ? and f.path = ?")) {
+            statement.setObject(1, accountId);
+            statement.setString(2, role);
+            statement.setString(3, packId);
+            statement.setString(4, statementVersion);
+            statement.setString(5, path);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() ? Optional.of(rs.getString(1)) : Optional.empty();
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Unable to read the published role file", ex);
         }
     }
 

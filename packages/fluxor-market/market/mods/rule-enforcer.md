@@ -16,6 +16,8 @@ When this modifier is active, a review is judged against the project's written r
 5. **Interface rules are judged on the screen.** When the change touches what a person sees, the rules about layout, states, units, motion, contrast and copy are checked on captures at a laptop and a phone viewport, not by reading class names.
 6. **The verdict carries the checklist.** The review comment includes a table with one row per rule: the rule, its verdict (`pass`, `violated`, `not verified`, `not applicable`) and the evidence. No table, no approval.
 
+7. **The table is the coverage matrix.** Its rows also cover every acceptance criterion, plan step, `Known failure modes:` item and exit-contract item, and the review follows the review protocol's section 5 (one pass, class sweep, remediation plan).
+
 ## Behavioral Overrides
 
 - A rule outranks the reviewer's taste and the author's explanation. Disagreeing with a rule is a card that proposes changing it, never an exception granted in review.

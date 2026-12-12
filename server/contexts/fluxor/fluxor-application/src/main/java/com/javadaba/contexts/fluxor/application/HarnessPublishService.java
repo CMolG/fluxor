@@ -135,7 +135,10 @@ public class HarnessPublishService {
                     : OwnFiles.safe(file.path());
             if (!placed || !paths.add(file.path())) {
                 throw new FluxorException("harness_path_refused", "A " + kind.toDb() + " cannot write " + file.path()
-                        + (kind == HarnessItemKind.FILES ? ": files go under .harness/ or .claude/rules/" : ""), 422);
+                        + (kind == HarnessItemKind.FILES
+                                ? ": files go under .harness/ (the project's harness folder, wherever it keeps it) or .claude/rules/"
+                                : ""),
+                        422);
             }
             if (file.sha256() == null || !file.sha256().matches("[0-9a-f]{64}")) {
                 throw new FluxorException("harness_blob_mismatch", file.path() + " names no sha256", 422);

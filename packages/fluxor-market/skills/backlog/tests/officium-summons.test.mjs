@@ -1,9 +1,10 @@
 // officium-summons.mjs against a fake API: one JSON line for a 200, a 401, a 404 and a network error,
 // the token only in the Authorization header, and the browser URL built from boardUrl.
+import { mkdtempSync } from '../../../tools/test-fixtures/temp-dir.mjs';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -56,6 +57,13 @@ describe('summon', () => {
     const r = await summon({ env: env() });
     assert.equal(r.open, null);
     assert.equal(r.pending, 1);
+  });
+
+  test('with no autoloop running the server opens nothing and the state is named, not unknown (JAVA-1534)', async () => {
+    reply = { status: 200, body: { state: 'no_autoloop', summons: null, openPath: null } };
+    const r = await summon({ env: env() });
+    assert.equal(r.open, null);
+    assert.equal(r.summary, 'no_autoloop: 0 pending');
   });
 
   test('a 401, a 404 and a server error fail with a fixed sentence, never the server text', async () => {

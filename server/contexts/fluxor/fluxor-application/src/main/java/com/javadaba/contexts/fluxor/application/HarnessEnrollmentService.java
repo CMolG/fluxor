@@ -52,12 +52,17 @@ public class HarnessEnrollmentService {
      * sweeps every code that already lapsed, so the table only ever holds live ones.
      */
     public Minted mint(UUID accountId) {
+        return mint(accountId, null);
+    }
+
+    /** As {@link #mint(UUID)}, ending with the MCP client's authorization {@code signInFamily} (JAVA-1513). */
+    public Minted mint(UUID accountId, UUID signInFamily) {
         Instant now = Instant.now(clock);
         enrollments.deleteExpired(now);
         String code = DeviceTokens.randomToken(random, 24);
         Instant expiresAt = now.plus(TTL);
         enrollments.save(new HarnessEnrollment(UUID.randomUUID(), DeviceTokens.sha256Hex(code), accountId, expiresAt,
-                null, null, now));
+                null, null, now, signInFamily));
         return new Minted(code, expiresAt);
     }
 
@@ -70,7 +75,7 @@ public class HarnessEnrollmentService {
                 .filter(e -> e.consumedAt() == null && now.isBefore(e.expiresAt()))
                 .orElseThrow(HarnessEnrollmentService::invalid);
         DeviceTokens.Issued issued = DeviceTokens.issue(enrollment.accountId(), DEVICE_NAME + host(hostname), now,
-                random);
+                random, enrollment.signInFamily());
         devices.save(issued.device());
         if (!enrollments.consume(enrollment.id(), issued.device().id(), now)) {
             // Another redemption spent the code between the read and here: this device never counts.

@@ -23,8 +23,13 @@ if ($Mode -eq 'put') {
   $token = $token -replace '\s', ''
   if (-not $token) { exit 0 }
   $api = [string]$env:OFFICIUM_API_URL
-  if (-not $api) { $api = '{{OFFICIUM_API}}' }
-  if ($api.StartsWith('{{')) { $api = 'https://javadaba.com/api' }   # installed without the param
+  if (-not $api) {   # apiUrl in <harness>/config/backlog.json, else production
+    $h = $env:HARNESS_DIR
+    if (-not $h) { $root = $env:CLAUDE_PROJECT_DIR; if (-not $root) { $root = (git rev-parse --show-toplevel 2>$null); if (-not $root) { $root = (Get-Location).Path } }; $h = Join-Path $root '.harness' }
+    $cfg = Join-Path $h 'config/backlog.json'
+    if (Test-Path $cfg) { try { $api = [string](Get-Content -Raw $cfg | ConvertFrom-Json).apiUrl } catch { $api = '' } }
+  }
+  if ($api -notmatch '^https?://[^\s''"\\]+$') { $api = 'https://javadaba.com/api' }
   Invoke-WebRequest -UseBasicParsing -Method Put -Uri "$($api.TrimEnd('/'))/officium/v1/sessions/$Session/attention" -TimeoutSec 3 `
     -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json; charset=utf-8' `
     -Body ([Text.Encoding]::UTF8.GetBytes('{"blocked":false}')) | Out-Null

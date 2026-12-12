@@ -10,25 +10,21 @@ import com.javadaba.contexts.fluxor.domain.InterviewConsent;
 import com.javadaba.contexts.fluxor.domain.InterviewForm;
 import com.javadaba.contexts.fluxor.domain.ports.HarnessRepository;
 import com.javadaba.contexts.fluxor.domain.ports.InterviewRepository;
-import com.javadaba.contexts.fluxor.domain.ports.PackRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -52,21 +48,21 @@ public class InterviewService {
 
     private final HarnessRepository harness;
     private final InterviewRepository interviews;
-    private final PackRepository packs;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final InterviewLegalService legal;
 
     @Inject
-    public InterviewService(HarnessRepository harness, InterviewRepository interviews, PackRepository packs,
-            ObjectMapper objectMapper) {
-        this(harness, interviews, packs, objectMapper, Clock.systemUTC());
+    public InterviewService(HarnessRepository harness, InterviewRepository interviews, ObjectMapper objectMapper,
+            InterviewLegalService legal) {
+        this(harness, interviews, objectMapper, Clock.systemUTC(), legal);
     }
 
-    InterviewService(HarnessRepository harness, InterviewRepository interviews, PackRepository packs,
-            ObjectMapper objectMapper, Clock clock) {
+    InterviewService(HarnessRepository harness, InterviewRepository interviews, ObjectMapper objectMapper, Clock clock,
+            InterviewLegalService legal) {
+        this.legal = legal;
         this.harness = harness;
         this.interviews = interviews;
-        this.packs = packs;
         this.objectMapper = objectMapper;
         this.clock = clock;
     }
@@ -89,18 +85,7 @@ public class InterviewService {
     /** The statement a person agrees to before the first answer: ceet-core's own block for it. */
     public Statement statement(String role) {
         form(role);
-        HarnessItem core = harness.findItem(CORE, null)
-                .orElseThrow(() -> new IllegalStateException("The catalog has no " + CORE));
-        String doc = new String(file(core, CONSENT_DOC), StandardCharsets.UTF_8);
-        Matcher block = STATEMENT_BLOCK.matcher(doc);
-        while (block.find()) {
-            String text = block.group(1);
-            if (text.lines().findFirst().orElse("").contains("version " + InterviewConsent.STATEMENT_VERSION + ")")) {
-                return new Statement(InterviewConsent.STATEMENT_VERSION, text);
-            }
-        }
-        throw new IllegalStateException(CORE + "'s " + CONSENT_DOC + " has no statement "
-                + InterviewConsent.STATEMENT_VERSION);
+        return legal.statement();
     }
 
     public Status status(UUID accountId, String role) {
@@ -138,7 +123,7 @@ public class InterviewService {
         }
         return new Status(role, form.title(), form.formVersion(),
                 interview.map(Interview::formVersion).orElse(null),
-                interviews.findCurrentConsent(accountId, role).filter(InterviewConsent::admitsAnswers).orElse(null),
+                activeConsent(accountId, role).orElse(null),
                 rows, modules, requiredLeft, minutesLeft, requiredMinutesLeft, requiredLeft.isEmpty());
     }
 
@@ -171,7 +156,11 @@ public class InterviewService {
     /** Whether the person agreed to the current statement for this role (an unknown role is 404). */
     public boolean consented(UUID accountId, String role) {
         form(role);
-        return interviews.findCurrentConsent(accountId, role).filter(InterviewConsent::admitsAnswers).isPresent();
+        return activeConsent(accountId, role).isPresent();
+    }
+
+    Optional<InterviewConsent> activeConsent(UUID accountId, String role) {
+        return interviews.findCurrentConsent(accountId, role).filter(legal::admits);
     }
 
     /** Records consent to the current statement; one already given is replaced, keeping the answers. */
@@ -195,8 +184,13 @@ public class InterviewService {
         if (sharedWith.stream().anyMatch(String::isEmpty)) {
             throw invalid("invalid_consent", "'sharedWith' names each person or group");
         }
-        InterviewConsent consent = InterviewConsent.grant(accountId, role, grant.subject().strip(), uses, storage,
-                sharedWith, Instant.now(clock));
+        String version = legal.statement().version();
+        if (!version.equals(grant.statementVersion()))
+            throw invalid("consent_stale", "Read the current consent statement before agreeing");
+        InterviewConsent consent = new InterviewConsent(UUID.randomUUID(), accountId, role, version,
+                grant.subject().strip(),
+                uses, storage, sharedWith, InterviewConsent.RETENTION, InterviewConsent.EXCLUDED_USES,
+                Instant.now(clock), null, null);
         interviews.grantConsent(consent);
         return consent;
     }
@@ -208,7 +202,6 @@ public class InterviewService {
     public void withdraw(UUID accountId, String role) {
         form(role);
         interviews.withdrawConsent(accountId, role, Instant.now(clock));
-        packs.deleteRole(accountId, role);
     }
 
     public Status answer(UUID accountId, String role, String questionId, String text, boolean replace) {
@@ -293,7 +286,7 @@ public class InterviewService {
         export.put("schemaVersion", "1.0.0");
         export.put("role", role);
         export.put("formVersion", interview.formVersion());
-        export.put("packId", role.replaceFirst("^ceet-", "") + "-" + slug(consent.subject()));
+        export.put("packId", Interview.packId(role, consent.subject()));
         export.put("startedAt", date(interview.startedAt()));
         export.put("consent", record);
         export.put("answers", answers);
@@ -308,13 +301,12 @@ public class InterviewService {
     public void erase(UUID accountId, String role) {
         form(role);
         interviews.deleteInterview(accountId, role);
-        packs.deleteRole(accountId, role);
     }
 
     private InterviewForm requireConsented(UUID accountId, String role, String questionId) {
         InterviewForm form = form(role);
-        if (interviews.findCurrentConsent(accountId, role).filter(InterviewConsent::admitsAnswers).isEmpty()) {
-            throw new FluxorException("consent_required", "Agree to the statement " + InterviewConsent.STATEMENT_VERSION
+        if (activeConsent(accountId, role).isEmpty()) {
+            throw new FluxorException("consent_required", "Agree to the statement " + legal.statement().version()
                     + " before the first answer", 409);
         }
         if (questionId == null || !form.has(questionId)) {
@@ -324,7 +316,7 @@ public class InterviewService {
         return form;
     }
 
-    private Interview start(UUID accountId, InterviewForm form) {
+    Interview start(UUID accountId, InterviewForm form) {
         Instant now = Instant.now(clock);
         return interviews.ensureInterview(new Interview(UUID.randomUUID(), accountId, form.role(), form.formVersion(),
                 now, now));
@@ -348,16 +340,10 @@ public class InterviewService {
         throw new IllegalStateException("The catalog's " + item.key() + "@" + item.version() + " has no file " + path);
     }
 
-    private static void requireText(String field, String value) {
+    static void requireText(String field, String value) {
         if (value == null || value.isBlank() || value.length() > MAX_TEXT) {
             throw invalid("invalid_answer", "'" + field + "' is required, up to " + MAX_TEXT + " characters");
         }
-    }
-
-    /** {@code <person>} of a pack id: kebab-case from the name the person chose. */
-    static String slug(String subject) {
-        String slug = subject.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
-        return slug.isEmpty() ? "me" : slug;
     }
 
     private static String date(Instant at) {
@@ -377,7 +363,8 @@ public class InterviewService {
         return new FluxorException(code, message, 422);
     }
 
-    public record Grant(String subject, List<String> uses, String storage, List<String> sharedWith) {
+    public record Grant(String subject, List<String> uses, String storage, List<String> sharedWith,
+            String statementVersion) {
     }
 
     public record Statement(String version, String text) {

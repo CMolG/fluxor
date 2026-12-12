@@ -28,7 +28,7 @@ class PackServiceTest {
     private final FakeInterviewRepository interviews = new FakeInterviewRepository();
     private final FakePackRepository repository = new FakePackRepository();
     private final ObjectMapper json = new ObjectMapper();
-    private final PackService packs = new PackService(harness, catalog, interviews, repository, json);
+    private final PackService packs = new PackService(harness, catalog, interviews, repository, json, legal());
     private final UUID account = UUID.randomUUID();
     private UUID project;
 
@@ -86,6 +86,15 @@ class PackServiceTest {
     private void refused(Map<String, String> files, String code) {
         assertThatThrownBy(() -> publish(files)).isInstanceOf(FluxorException.class)
                 .extracting(e -> ((FluxorException) e).code()).isEqualTo(code);
+    }
+
+    private static InterviewLegalService legal() {
+        return new InterviewLegalService() {
+            @Override
+            public InterviewService.Statement statement() {
+                return new InterviewService.Statement("ceet-consent-2", "Statement");
+            }
+        };
     }
 
     @Test

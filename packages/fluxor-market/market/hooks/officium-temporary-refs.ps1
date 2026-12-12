@@ -15,10 +15,13 @@ $ErrorActionPreference = 'SilentlyContinue'
 $payload = $null
 try { $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json } catch { exit 0 }
 $tool = [string]$payload.tool_name
-if ($tool -notlike 'mcp__*__query') { exit 0 }
 $toolInput = $payload.tool_input
-if ([string]$toolInput.operation -ne 'cards.move') { exit 0 }
-$params = $toolInput.params
+if ($tool -like 'mcp__*__query') {
+  if ([string]$toolInput.operation -ne 'cards.move') { exit 0 }
+  $params = $toolInput.params
+} elseif ($tool -like 'mcp__*__cards_move') {
+  $params = $toolInput   # the `tools` and `core` surfaces (JAVA-1850): the tool is the operation
+} else { exit 0 }
 if ([string]$params.status -ne 'review') { exit 0 }
 
 $root = [string]$env:CLAUDE_PROJECT_DIR
@@ -40,7 +43,7 @@ try {
   $named = [string](Get-Content -LiteralPath $config -Raw | ConvertFrom-Json).mcpServer
   if ($named -match '^[A-Za-z0-9_.-]+$') { $server = $named }
 } catch { }
-if ($tool -ne "mcp__${server}__query") { exit 0 }
+if ($tool -ne "mcp__${server}__query" -and $tool -ne "mcp__${server}__cards_move") { exit 0 }
 
 $keyPattern = '^[A-Z][A-Z0-9]*-[0-9]+$'
 $key = [string]$params.cardKey

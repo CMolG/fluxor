@@ -1,0 +1,13 @@
+{
+  "version": "2",
+  "format": "fluxor-flow",
+  "id": "conformance-gate",
+  "name": "Conformance Human Gate",
+  "rootStepId": "plan",
+  "steps": [
+    { "id": "plan", "type": "llm_call", "prompt": "Write a plan.", "dependsOn": [], "tools": [] },
+    { "id": "approve-plan", "type": "human_gate", "title": "Approve the plan", "prompt": "Is this plan ready to build?", "dependsOn": ["plan"], "tools": [],
+      "gate": { "approvers": "starter", "requestChangesTo": "plan", "maxRounds": 3, "remindAfterDays": 2 } },
+    { "id": "build", "type": "llm_call", "prompt": "Build the approved plan.", "dependsOn": ["approve-plan"], "tools": [] }
+  ]
+}

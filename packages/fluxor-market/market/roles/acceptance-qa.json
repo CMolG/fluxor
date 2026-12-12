@@ -2,7 +2,7 @@
   "$schema": "../../schemas/role.schema.json",
   "id": "acceptance-qa",
   "kind": "role",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "icon": "MdTaskAlt",
   "iconLibrary": "react-icons/md",
   "description": "Verifies delivered work against its acceptance criteria end to end: a pass, fail or blocked verdict per criterion with evidence, the edge and failure cases around each one, chartered exploratory testing around the change, and a regression sweep of what the diff reaches. For an epic, the objective as a whole. Never passes a criterion without evidence.",

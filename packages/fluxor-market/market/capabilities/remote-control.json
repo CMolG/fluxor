@@ -1,0 +1,49 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "remote-control",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Continues a running Claude Code session from another device with Remote Control.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli"
+    }
+  ],
+  "roles": [
+    "tech-lead",
+    "core-implementer"
+  ],
+  "toolTier": "comment",
+  "useWhen": "A person needs to watch or steer a long session away from the machine.",
+  "avoidWhen": "The session holds secrets the other device must not see.",
+  "approaches": [
+    {
+      "id": "remote",
+      "invoke": "/remote-control",
+      "inputs": [],
+      "evidence": [
+        "the session link"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "step": "Sign in with a subscription on both devices.",
+      "person": true
+    }
+  ],
+  "readiness": {
+    "check": "/remote-control",
+    "expect": "a session link prints"
+  },
+  "costClass": "free"
+}

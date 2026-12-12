@@ -66,6 +66,147 @@ class HarnessOwnItemServiceTest {
     }
 
     @Test
+    void aForkIsAPrivateCopyAtVersionOneAndTheOriginalStaysAsItWas() {
+        HarnessOwnItemService.Forked forked = items.fork(reader, "english");
+
+        assertThat(forked.created()).isTrue();
+        assertThat(forked.item().key()).endsWith(".english");
+        assertThat(forked.item().title()).isEqualTo("English (yours)");
+        assertThat(forked.item().version()).isEqualTo(1);
+        assertThat(forked.item().provenance()).isEqualTo("forked from english v1");
+        assertThat(catalogKeys(author)).doesNotContain(forked.item().key());
+        assertThat(items.item(reader, "english", null).title()).isEqualTo("English");
+    }
+
+    @Test
+    void forkingAgainReturnsTheCopyAlreadyMade() {
+        HarnessOwnItemService.Forked first = items.fork(reader, "english");
+        HarnessOwnItemService.Forked second = items.fork(reader, "english");
+
+        assertThat(second.created()).isFalse();
+        assertThat(second.item().key()).isEqualTo(first.item().key());
+    }
+
+    @Test
+    void aForkOfAForkKeepsTheFirstOrigin() {
+        write(author, "carlos.notes", "public", null);
+        HarnessOwnItemService.Forked first = items.fork(reader, "carlos.notes");
+        items.share(reader, first.item().key(), new HarnessOwnItemService.Sharing("public", null, null), null);
+
+        HarnessOwnItemService.Forked second = items.fork(stranger, first.item().key());
+
+        assertThat(second.item().forkedFrom()).isEqualTo(new HarnessItem.ForkOrigin("carlos.notes", 1));
+        assertThat(second.item().title()).doesNotEndWith("(yours) (yours)");
+    }
+
+    @Test
+    void aPresetForkPreservesItsManifest() {
+        var spec = Map.<String, Object>of("items", List.of(Map.of("key", "english", "version", 1)));
+        repo.addItem(new HarnessItem("a-preset", 1, HarnessItemKind.PRESET, "Preset", "", "", spec,
+                "test", null, null));
+
+        var copy = items.fork(reader, "a-preset").item();
+
+        assertThat(copy.kind()).isEqualTo(HarnessItemKind.PRESET);
+        assertThat(copy.spec()).isEqualTo(spec);
+    }
+
+    @Test
+    void modsAndSkillsKeepTheirSourceContentAndTheirFirstOrigin() {
+        repo.addItem(new HarnessItem("a-mod", 4, HarnessItemKind.DIRECTIVE, "Mod", "Description", "Body",
+                Map.of("atom", "mod"), "test", null, null));
+        repo.addItem(new HarnessItem("a-skill", 2, HarnessItemKind.SKILL, "Skill", "Description", "Body",
+                Map.of("files", List.of(Map.of("path", "SKILL.md"))), "test", null, null));
+
+        var mod = items.fork(reader, "a-mod").item();
+        var skill = items.fork(reader, "a-skill").item();
+
+        assertThat(mod.spec()).containsEntry("atom", "mod");
+        assertThat(mod.forkedFrom()).isEqualTo(new HarnessItem.ForkOrigin("a-mod", 4));
+        assertThat(skill.kind()).isEqualTo(HarnessItemKind.SKILL);
+        assertThat(skill.spec()).containsKey("files");
+        assertThat(skill.body()).isEqualTo("Body");
+        assertThat(skill.forkedFrom()).isEqualTo(new HarnessItem.ForkOrigin("a-skill", 2));
+    }
+
+    @Test
+    void aLegacyForkIsReused() {
+        var ownership = new com.javadaba.contexts.fluxor.domain.HarnessOwnership(reader,
+                com.javadaba.contexts.fluxor.domain.HarnessVisibility.PRIVATE, null, null, null);
+        String legacy = "u" + reader.toString().substring(0, 8) + ".english";
+        repo.addItem(new HarnessItem(legacy, 1, HarnessItemKind.DIRECTIVE, "English (yours)", "", "", Map.of(),
+                "forked from english v1", null, null, ownership, new HarnessItem.ForkOrigin("english", 1)));
+
+        assertThat(items.fork(reader, "english")).satisfies(fork -> {
+            assertThat(fork.created()).isFalse();
+            assertThat(fork.item().key()).isEqualTo(legacy);
+        });
+    }
+
+    private void storeCopy(String key, UUID owner, String originKey) {
+        var ownership = new com.javadaba.contexts.fluxor.domain.HarnessOwnership(owner,
+                com.javadaba.contexts.fluxor.domain.HarnessVisibility.PRIVATE, null, null, null);
+        repo.addItem(new HarnessItem(key, 1, HarnessItemKind.DIRECTIVE, "English (yours)", "", "", Map.of(),
+                "forked from " + originKey + " v1", null, null, ownership, new HarnessItem.ForkOrigin(originKey, 1)));
+    }
+
+    private String shortKey(UUID account) {
+        return "u" + account.toString().substring(0, 8) + ".english";
+    }
+
+    @Test
+    void aNewForkTakesTheKeyThePreviousReleaseLooksUp() {
+        var fork = items.fork(reader, "english");
+
+        assertThat(fork.created()).isTrue();
+        assertThat(fork.item().key()).isEqualTo(shortKey(reader));
+    }
+
+    @Test
+    void aCopyStoredUnderTheFullAccountKeyIsReusedAndNothingIsAdded() {
+        String full = "u" + reader + ".english";
+        storeCopy(full, reader, "english");
+
+        var fork = items.fork(reader, "english");
+
+        assertThat(fork.created()).isFalse();
+        assertThat(fork.item().key()).isEqualTo(full);
+        assertThat(catalogKeys(reader)).doesNotContain(shortKey(reader));
+    }
+
+    @Test
+    void aShortKeyHeldByAnotherOwnerSendsTheForkToTheFullAccountKeyAndRepeatsReuseIt() {
+        storeCopy(shortKey(reader), stranger, "english");
+
+        var first = items.fork(reader, "english");
+        var second = items.fork(reader, "english");
+
+        assertThat(first.created()).isTrue();
+        assertThat(first.item().key()).isEqualTo("u" + reader + ".english");
+        assertThat(second.created()).isFalse();
+        assertThat(second.item().key()).isEqualTo(first.item().key());
+    }
+
+    @Test
+    void aShortKeyTheSameOwnerHoldsForAnotherOriginIsLeftAlone() {
+        repo.addItem(new HarnessItem("spanish", 1, HarnessItemKind.DIRECTIVE, "Spanish", "", "Spanish.\n",
+                Map.of("activation", "always"), "test", null, null));
+        storeCopy(shortKey(reader), reader, "spanish");
+
+        var fork = items.fork(reader, "english");
+
+        assertThat(fork.created()).isTrue();
+        assertThat(fork.item().key()).isEqualTo("u" + reader + ".english");
+        assertThat(items.fork(reader, "english").item().key()).isEqualTo(fork.item().key());
+    }
+
+    @Test
+    void anUnknownItemCannotBeForked() {
+        assertThatThrownBy(() -> items.fork(reader, "nothing")).isInstanceOf(FluxorException.class)
+                .hasMessageContaining("nothing");
+    }
+
+    @Test
     void aPrivateDirectiveRidesOnlyInItsAuthorsSnapshot() {
         write(author, "carlos.notes", "private", null);
         carry("carlos.notes", null);

@@ -102,33 +102,47 @@ public class JdbcInterviewRepository implements InterviewRepository {
 
     @Override
     public void saveAnswer(UUID interviewId, Interview.Answer answer, Instant at) {
+        saveAnswers(interviewId, List.of(answer), at, true);
+    }
+
+    @Override
+    public void saveAnswers(UUID interviewId, List<Interview.Answer> answers, Instant at, boolean replace) {
+        if (answers.isEmpty()) {
+            return;
+        }
+        String conflict = replace
+                ? "do update set text = excluded.text, follow_ups = excluded.follow_ups, "
+                        + "skipped_reason = excluded.skipped_reason, recorded_at = excluded.recorded_at"
+                : "do nothing";
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try (PreparedStatement upsert = connection.prepareStatement(
                     "insert into fluxor_interview_answer (interview_id, question_id, text, follow_ups, skipped_reason, "
                             + "recorded_at) values (?, ?, ?, ?::jsonb, ?, ?) on conflict (interview_id, question_id) "
-                            + "do update set text = excluded.text, follow_ups = excluded.follow_ups, "
-                            + "skipped_reason = excluded.skipped_reason, recorded_at = excluded.recorded_at");
+                            + conflict);
                     PreparedStatement touch = connection.prepareStatement(
                             "update fluxor_interview set updated_at = ? where id = ?")) {
-                upsert.setObject(1, interviewId);
-                upsert.setString(2, answer.questionId());
-                upsert.setString(3, answer.text());
-                upsert.setString(4, write(answer.followUps().stream()
-                        .map(f -> Map.of("probe", f.probe(), "text", f.text())).toList()));
-                upsert.setString(5, answer.skippedReason());
-                upsert.setTimestamp(6, Timestamp.from(answer.recordedAt()));
-                upsert.executeUpdate();
+                for (Interview.Answer answer : answers) {
+                    upsert.setObject(1, interviewId);
+                    upsert.setString(2, answer.questionId());
+                    upsert.setString(3, answer.text());
+                    upsert.setString(4, write(answer.followUps().stream()
+                            .map(f -> Map.of("probe", f.probe(), "text", f.text())).toList()));
+                    upsert.setString(5, answer.skippedReason());
+                    upsert.setTimestamp(6, Timestamp.from(answer.recordedAt()));
+                    upsert.addBatch();
+                }
+                upsert.executeBatch();
                 touch.setTimestamp(1, Timestamp.from(at));
                 touch.setObject(2, interviewId);
                 touch.executeUpdate();
                 connection.commit();
-            } catch (SQLException ex) {
+            } catch (SQLException | RuntimeException ex) {
                 connection.rollback();
                 throw ex;
             }
         } catch (SQLException ex) {
-            throw new IllegalStateException("Unable to save answer " + answer.questionId(), ex);
+            throw new IllegalStateException("Unable to save interview answers", ex);
         }
     }
 
@@ -235,6 +249,7 @@ public class JdbcInterviewRepository implements InterviewRepository {
                 statement.executeUpdate();
             }
         }
+        JdbcPackRepository.deleteRole(connection, accountId, role);
     }
 
     private static void endConsent(Connection connection, UUID accountId, String role, Instant at, String reason)

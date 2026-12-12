@@ -42,8 +42,10 @@ describe('remote switch pieces', () => {
     assert.equal(standbyAfter(false, 'stop'), true);
     assert.equal(standbyAfter(true, null), true);
     assert.deepEqual(remoteEnv({ machine: 'box', target: 't' }, true, [{}, {}]), {
-      AUTOLOOP_STATE: 'idle', AUTOLOOP_MACHINE: 'box', AUTOLOOP_SLOTS: '2', AUTOLOOP_TARGET: 't',
+      AUTOLOOP_STATE: 'idle', AUTOLOOP_MACHINE: 'box', AUTOLOOP_SLOTS: '2', AUTOLOOP_TARGET: 't', AUTOLOOP_PAUSE: '',
     });
+    const pause = { slot: 2, card: 'K-1', since: 9, renewedAt: 10 };
+    assert.equal(remoteEnv({ pause }, false, []).AUTOLOOP_PAUSE, JSON.stringify({ slot: 2, card: 'K-1', since: 9 }));
   });
 });
 

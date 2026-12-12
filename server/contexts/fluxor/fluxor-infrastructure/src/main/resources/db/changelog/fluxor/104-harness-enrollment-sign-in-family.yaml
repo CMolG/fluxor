@@ -1,0 +1,16 @@
+databaseChangeLog:
+  - changeSet:
+      id: 104-harness-enrollment-sign-in-family
+      author: javadaba
+      context: default
+      comment: >
+        JAVA-1513. The OAuth token family (the MCP client's authorization) an enrollment code was
+        minted under: disconnecting that client deletes the unredeemed code, and the device the code
+        is redeemed into carries the family. Null from anything else. Expand-only: a nullable column
+        every earlier release ignores.
+      changes:
+        - sql:
+            sql: |
+              alter table fluxor_harness_enrollment add column if not exists oauth_family_id uuid;
+              create index if not exists idx_fluxor_harness_enrollment_family
+                on fluxor_harness_enrollment (oauth_family_id) where oauth_family_id is not null;

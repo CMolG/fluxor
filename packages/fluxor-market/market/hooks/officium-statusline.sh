@@ -16,7 +16,7 @@
 # It draws the bar and reports nothing with no token, for a window Officium does not know (a 404),
 # or in an autonomous loop, whose windows are never registered: AUTOLOOP_SLOT set, or
 # OFFICIUM_SESSIONS=0. Token: OFFICIUM_HEARTBEAT_TOKEN, or the file OFFICIUM_HEARTBEAT_TOKEN_FILE
-# (default ~/.config/officium/heartbeat-token). API: OFFICIUM_API_URL, else {{OFFICIUM_API}}.
+# (default ~/.config/officium/heartbeat-token). API: OFFICIUM_API_URL, else `apiUrl` in config/backlog.json, else production.
 #
 # Bash builtins and curl, no Node and no jq: the nested fields are read one object level at a time
 # (a JSON string may hold braces, so strings are matched whole), and numbers are re-sent as written.
@@ -131,7 +131,7 @@ telemetry() {
   [ -z "$five_pct" ] || { round "$five_pct" r; bar+=" · 5h $r%"; }
 }
 
-now_ms() { local t="${EPOCHREALTIME/[.,]/}"; now=$((10#$t / 1000)); }
+now_ms() { local t="${EPOCHREALTIME/[.,]/}"; [[ $t =~ ^[0-9]+$ ]] && now=$((10#$t / 1000)) || now=$(( $(date +%s) * 1000 )); }
 
 # post <session> <delayMs>: waits, then sends the newest telemetry. A delayed one also clears the
 # pending mark and records the send, so the next update counts its interval from now.
@@ -149,8 +149,13 @@ post() {
   [ -n "$telemetry" ] || return 0
   token
   local api="${OFFICIUM_API_URL:-}"
-  [ -n "$api" ] || api='{{OFFICIUM_API}}'
-  case "$api" in '{{'*) api='https://javadaba.com/api' ;; esac
+  if [ -z "$api" ]; then   # apiUrl in <harness>/config/backlog.json, else production
+    _h="${HARNESS_DIR:-}"
+    [ -n "$_h" ] || _h="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.harness"
+    _re='"apiUrl"[[:space:]]*:[[:space:]]*"(https?://[^"[:space:]]+)"'
+    [ -r "$_h/config/backlog.json" ] && [[ $(tr -d '\r\n' <"$_h/config/backlog.json") =~ $_re ]] && api="${BASH_REMATCH[1]}"
+  fi
+  case "$api" in "" | *\\* | *\"* | *\'*) api='https://javadaba.com/api' ;; esac
   telemetry="${telemetry//\\/\\\\}"
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\ndata-binary = "%s"\n' \
     "$token" "${telemetry//\"/\\\"}" \
@@ -164,9 +169,32 @@ if [ "${1:-}" = "--post" ]; then
   exit 0
 fi
 
+# quota_log <session>: card://JAVA-1845, one line per change of the plan's quota readings, for the usage hook
+# to send with the session. It needs no token, so it runs for loop windows too.
+quota_log() {
+  local sid="$1" dir="${OFFICIUM_QUOTA_DIR:-${XDG_RUNTIME_DIR:-$HOME/.cache}/officium/quota}" f at pair="" k v
+  for k in fiveHourUsedPercent fiveHourResetsAt sevenDayUsedPercent sevenDayResetsAt; do
+    v=""; [[ $body =~ \"$k\":\"?([^\",}]+) ]] && v="${BASH_REMATCH[1]}"
+    pair+="$v|"
+  done
+  [ "$pair" != "|||" ] || return 0
+  mkdir -p "$dir" 2>/dev/null || return 0
+  f="$dir/$sid.jsonl"
+  [ "$(cat "$dir/$sid.last" 2>/dev/null)" != "$pair" ] || return 0
+  IFS='|' read -r a b c d <<<"$pair"
+  at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '{"at":"%s","fiveHour":%s,"fiveHourResetsAt":%s,"sevenDay":%s,"sevenDayResetsAt":%s}\n' "$at" \
+    "${a:-null}" "${b:+\"$b\"}" "${c:-null}" "${d:+\"$d\"}" | sed 's/:,/:null,/g; s/:}/:null}/' >>"$f"
+  printf '%s' "$pair" >"$dir/$sid.last"
+  [ "$(wc -l <"$f")" -le 200 ] || { tail -n 200 "$f" >"$f.tmp" && mv "$f.tmp" "$f"; }
+}
+
 IFS= read -r -d '' input
 telemetry "$input"
 printf '%s\n' "$bar"
+
+qre='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
+[[ $input =~ $qre ]] && quota_log "${BASH_REMATCH[1]}" >/dev/null 2>&1
 
 [ -z "${AUTOLOOP_SLOT:-}" ] || exit 0
 [ "${OFFICIUM_SESSIONS:-}" != "0" ] || exit 0
@@ -176,7 +204,7 @@ session="${BASH_REMATCH[1]}"
 token
 [ -n "$token" ] || exit 0
 [ -d "$state" ] || mkdir -p "$state" 2>/dev/null || exit 0
-case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "$state" ] || exit 0 ;; esac
+case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "$state" ] && chmod 700 "$state" 2>/dev/null || exit 0 ;; esac
 
 # Whether this update reports now, later, or rides a report already waiting.
 interval=$(( ${OFFICIUM_TELEMETRY_INTERVAL:-10} > 0 ? ${OFFICIUM_TELEMETRY_INTERVAL:-10} * 1000 : 1000 ))

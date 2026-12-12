@@ -28,7 +28,11 @@ public record FlowCanvas(String name, String description, String contextMode, Ma
     private static final Set<String> MODES = Set.of(PRIMARY_INPUT, READ_CONTEXT);
 
     public record Step(String id, String title, String description, String prompt, String stepType,
-            List<String> tools, String systemPrompt, Map<String, Object> contract, String model) {
+            List<String> tools, String systemPrompt, Map<String, Object> contract, String model, Gate gate) {
+    }
+
+    /** A human gate's settings on the canvas: who answers (null reads as the starter) and the reminder, in days. */
+    public record Gate(String approvers, Integer remindAfterDays) {
     }
 
     /** {@code type} is null when the note has none. */
@@ -36,7 +40,11 @@ public record FlowCanvas(String name, String description, String contextMode, Ma
     }
 
     /** {@code mode} is null on a connection that does not say (a read-context attachment, or any other kind). */
-    public record Edge(String id, String source, String target, String kind, Object maxIterations, String mode) {
+    public record Edge(String id, String source, String target, String kind, Object maxIterations, String mode,
+            FlowGraph.LoopExit exit, Branch branch) {
+    }
+
+    public record Branch(String key, boolean isDefault) {
     }
 
     public static void validateSize(int byteSize) {
@@ -72,7 +80,7 @@ public record FlowCanvas(String name, String description, String contextMode, Ma
             switch (node.get("kind") instanceof String kind ? kind : "") {
                 case "step" -> steps.add(new Step(id, text(node, "title"), text(node, "description"),
                         text(node, "prompt"), text(node, "stepType"), tools(node), optional(node, "systemPrompt"),
-                        map(node, "contract"), optional(node, "model")));
+                        map(node, "contract"), optional(node, "model"), gate(node)));
                 case "note" -> notes.add(new Note(id, text(node, "text"), noteType(node)));
                 default -> throw invalid("Node " + id + " is neither a step nor a note");
             }
@@ -86,10 +94,45 @@ public record FlowCanvas(String name, String description, String contextMode, Ma
                     || !(edge.get("kind") instanceof String kind) || !EDGE_KINDS.contains(kind)) {
                 throw invalid("The canvas has a connection this server cannot read");
             }
-            edges.add(new Edge(id, source, target, kind, edge.get("maxIterations"), mode(edge)));
+            FlowGraph.LoopExit exit = exit(edge, kind);
+            if (exit != null && steps.stream().anyMatch(
+                    step -> step.id().equals(source) && FlowGraph.GATE_TYPE.equals(step.stepType()))) {
+                throw invalid("A gate's way back never ends on a verdict: a person answers it");
+            }
+            edges.add(new Edge(id, source, target, kind, edge.get("maxIterations"), mode(edge), exit,
+                    branch(edge, kind)));
         }
         return new FlowCanvas(optional(canvas, "name"), text(canvas, "description"), optional(canvas, "contextMode"),
                 map(canvas, "meta"), steps, notes, edges);
+    }
+
+    private static Branch branch(Map<?, ?> edge, String kind) {
+        if (!edge.containsKey("branch"))
+            return null;
+        if (!"link".equals(kind) || !(edge.get("branch") instanceof Map<?, ?> branch)
+                || !Set.of("key", "default").containsAll(branch.keySet())
+                || !(branch.get("key") instanceof String key)
+                || (branch.containsKey("default") && !Boolean.TRUE.equals(branch.get("default")))) {
+            throw invalid(
+                    "A connection's 'branch' needs a text key and optional default: true, and only a link carries one");
+        }
+        return new Branch(key.trim(), Boolean.TRUE.equals(branch.get("default")));
+    }
+
+    private static Gate gate(Map<?, ?> node) {
+        Object raw = node.get("gate");
+        if (raw == null) {
+            return null;
+        }
+        if (!FlowGraph.GATE_TYPE.equals(node.get("stepType")) || !(raw instanceof Map<?, ?> gate)
+                || !Set.of("approvers", "remindAfterDays").containsAll(gate.keySet())
+                || (gate.get("approvers") != null && !Set.of("starter", "project").contains(gate.get("approvers")))
+                || (gate.get("remindAfterDays") != null && !(gate.get("remindAfterDays") instanceof Integer days
+                        && days >= 1 && days <= FlowGraph.GATE_MAX_REMIND_DAYS))) {
+            throw invalid("A step's 'gate' must be an object with approvers (starter or project) and a remindAfterDays "
+                    + "from 1 to " + FlowGraph.GATE_MAX_REMIND_DAYS + ", and only a human gate carries one");
+        }
+        return new Gate((String) gate.get("approvers"), (Integer) gate.get("remindAfterDays"));
     }
 
     private static String text(Map<?, ?> map, String field) {
@@ -116,6 +159,24 @@ public record FlowCanvas(String name, String description, String contextMode, Ma
             throw invalid("A connection's 'mode' must be primary-input or read-context");
         }
         return mode;
+    }
+
+    private static FlowGraph.LoopExit exit(Map<?, ?> edge, String kind) {
+        Object raw = edge.get("exit");
+        if (raw == null) {
+            return null;
+        }
+        if (!"loop".equals(kind) || !(raw instanceof Map<?, ?> exit) || !Set.of("evaluatorStepId", "verdict", "rubric")
+                .containsAll(exit.keySet())
+                || !(exit.get("evaluatorStepId") instanceof String evaluator)
+                || !(exit.get("verdict") instanceof String verdict)
+                || (exit.get("rubric") != null && !(exit.get("rubric") instanceof String))) {
+            throw invalid(
+                    "A loop's 'exit' must be an object with an evaluatorStepId, a verdict and an optional rubric, "
+                            + "and only a loop carries one");
+        }
+        String rubric = (String) exit.get("rubric");
+        return new FlowGraph.LoopExit(evaluator, verdict.trim(), rubric == null || rubric.isBlank() ? null : rubric);
     }
 
     private static List<String> tools(Map<?, ?> node) {

@@ -5,6 +5,7 @@ import com.javadaba.contexts.fluxor.domain.ports.FluxorDeviceRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 
 import javax.sql.DataSource;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -92,6 +93,99 @@ public class JdbcFluxorDeviceRepository implements FluxorDeviceRepository {
             statement.executeUpdate();
         } catch (SQLException ex) {
             throw new IllegalStateException("Unable to revoke fluxor device", ex);
+        }
+    }
+
+    @Override
+    public void unlink(UUID id, UUID accountId, Instant revokedAt, Instant undoUntil) {
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement("""
+                        update fluxor_device set revoked_at = ?, unlink_undo_until = ?
+                         where id = ? and account_id = ? and revoked_at is null
+                        """)) {
+            statement.setTimestamp(1, Timestamp.from(revokedAt));
+            statement.setTimestamp(2, Timestamp.from(undoUntil));
+            statement.setObject(3, id);
+            statement.setObject(4, accountId);
+            statement.executeUpdate();
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Unable to unlink fluxor device", ex);
+        }
+    }
+
+    @Override
+    public boolean restore(UUID id, UUID accountId, Instant now) {
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        """
+                                update fluxor_device set revoked_at = null, unlink_undo_until = null
+                                 where id = ? and account_id = ? and unlink_undo_until >= ?
+                                """)) {
+            statement.setObject(1, id);
+            statement.setObject(2, accountId);
+            statement.setTimestamp(3, Timestamp.from(now));
+            return statement.executeUpdate() > 0;
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Unable to restore fluxor device", ex);
+        }
+    }
+
+    @Override
+    public int deleteExpiredUnlinks(Instant now) {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                List<UUID> expired = lockExpiredUnlinks(connection, now);
+                int deleted = expired.isEmpty() ? 0 : deleteDevicesKeepingHistory(connection, expired);
+                connection.commit();
+                return deleted;
+            } catch (SQLException ex) {
+                connection.rollback();
+                throw ex;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Unable to delete expired fluxor device unlinks", ex);
+        }
+    }
+
+    private List<UUID> lockExpiredUnlinks(Connection connection, Instant now) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                select id from fluxor_device
+                 where unlink_undo_until < ?
+                 order by unlink_undo_until
+                 limit 100 for update skip locked
+                """)) {
+            statement.setTimestamp(1, Timestamp.from(now));
+            List<UUID> expired = new ArrayList<>();
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    expired.add(rs.getObject("id", UUID.class));
+                }
+            }
+            return expired;
+        }
+    }
+
+    private int deleteDevicesKeepingHistory(Connection connection, List<UUID> expired) throws SQLException {
+        Array ids = connection.createArrayOf("uuid", expired.toArray(UUID[]::new));
+        try {
+            // The three references are nullable. Keep run, pairing, and enrollment history.
+            for (String sql : List.of(
+                    "update fluxor_run set device_id = null where device_id = any(?)",
+                    "update fluxor_pairing set device_id = null where device_id = any(?)",
+                    "update fluxor_harness_enrollment set device_id = null where device_id = any(?)")) {
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    statement.setArray(1, ids);
+                    statement.executeUpdate();
+                }
+            }
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "delete from fluxor_device where id = any(?)")) {
+                statement.setArray(1, ids);
+                return statement.executeUpdate();
+            }
+        } finally {
+            ids.free();
         }
     }
 

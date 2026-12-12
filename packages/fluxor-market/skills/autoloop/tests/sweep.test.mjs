@@ -20,6 +20,16 @@ test('the prompt sweeps an epic checkpoint by checkpoint in one session and neve
   }
 });
 
+// card://JAVA-2186: a sweep reads the failure history before each checkpoint, as card mode's To do check does.
+test('the prompt reads the failure history before each checkpoint goes in progress', () => {
+  const flat = prompt.replace(/\s+/g, ' ');
+  for (const needle of ['priorFailures', 'card_refs.py touching', 'amendment', 'built against, not skipped']) {
+    assert.ok(flat.includes(needle), `prompt.md lacks: ${needle}`);
+  }
+  const step5 = flat.slice(flat.indexOf('**A sweep**'));
+  assert.ok(step5.indexOf('priorFailures') < step5.indexOf('state: "in_progress"'), 'the read comes before in_progress');
+});
+
 // card://JAVA-2001: 33 sessions on two epics nobody could move. Each rule below closes one way a session left a unit
 // as it found it, so the next session got the same unit: a resume read the epic's column instead of its sweep, a
 // sweep's `next` was refused over a sibling in Review, and a card that could not run was released with a comment.
@@ -39,9 +49,11 @@ test('the per-slot and per-session values come after the project notes, and nowh
   const notes = composed.indexOf('## This project');
   const session = composed.indexOf('## This session');
   assert.ok(notes > 0 && session > notes, 'This session follows This project');
-  for (const placeholder of ['{{CARD}}', '{{MODEL}}', '{{EFFORT}}', '{{TIER}}', '{{SLOT}}', '{{MACHINE}}',
-    '{{WORKTREE}}', '{{PORT_OFFSET}}']) {
+  for (const placeholder of ['{{SLOT}}', '{{MACHINE}}', '{{WORKTREE}}', '{{PORT_OFFSET}}']) {
     assert.ok(composed.indexOf(placeholder) > session, `${placeholder} only in This session`);
+  }
+  for (const placeholder of ['{{PICK}}', '{{MODEL}}', '{{EFFORT}}', '{{TIER}}', '{{LIGHT}}', '{{CARD}}']) {
+    assert.ok(!composed.includes(placeholder), `${placeholder} is per session: the slot command prints it, the prompt does not carry it`);
   }
 });
 
@@ -55,4 +67,10 @@ test('the backlog protocol treats an epic as a unit in epic mode', () => {
     'reads it as its unit']) {
     assert.ok(backlog.includes(needle), `backlog SKILL.md lacks: ${needle}`);
   }
+});
+
+// preferRun: the fallback asks for a tie to go to the run the session is already on.
+test('the fallback cards.next carries the session run as preferRun', () => {
+  const flat = prompt.replace(/\s+/g, ' ');
+  assert.ok(flat.includes('`preferRun` set to this session'), 'prompt.md lacks the preferRun hint');
 });

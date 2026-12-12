@@ -2,7 +2,7 @@
   "$schema": "../../schemas/hook.schema.json",
   "id": "officium-attention-clear-stop",
   "kind": "hook",
-  "version": "1.0.1",
+  "version": "1.1.1",
   "description": "Clears the waiting-on-you mark officium-attention set on Officium's board once the turn ends.",
   "tags": [
     "officium",

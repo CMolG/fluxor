@@ -27,13 +27,14 @@ public class JdbcHarnessEnrollmentRepository implements HarnessEnrollmentReposit
     public void save(HarnessEnrollment enrollment) {
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement statement = connection.prepareStatement(
-                        "insert into fluxor_harness_enrollment (id, code_hash, account_id, expires_at, created_at) "
-                                + "values (?, ?, ?, ?, ?)")) {
+                        "insert into fluxor_harness_enrollment (id, code_hash, account_id, expires_at, created_at, "
+                                + "oauth_family_id) values (?, ?, ?, ?, ?, ?)")) {
             statement.setObject(1, enrollment.id());
             statement.setString(2, enrollment.codeHash());
             statement.setObject(3, enrollment.accountId());
             statement.setTimestamp(4, Timestamp.from(enrollment.expiresAt()));
             statement.setTimestamp(5, Timestamp.from(enrollment.createdAt()));
+            statement.setObject(6, enrollment.signInFamily());
             statement.executeUpdate();
         } catch (SQLException ex) {
             throw new IllegalStateException("Unable to save a harness enrollment", ex);
@@ -44,8 +45,8 @@ public class JdbcHarnessEnrollmentRepository implements HarnessEnrollmentReposit
     public Optional<HarnessEnrollment> findByCodeHash(String codeHash) {
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement statement = connection.prepareStatement(
-                        "select id, code_hash, account_id, expires_at, consumed_at, device_id, created_at "
-                                + "from fluxor_harness_enrollment where code_hash = ?")) {
+                        "select id, code_hash, account_id, expires_at, consumed_at, device_id, created_at, "
+                                + "oauth_family_id from fluxor_harness_enrollment where code_hash = ?")) {
             statement.setString(1, codeHash);
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
@@ -59,7 +60,8 @@ public class JdbcHarnessEnrollmentRepository implements HarnessEnrollmentReposit
                         rs.getTimestamp("expires_at").toInstant(),
                         consumed == null ? null : consumed.toInstant(),
                         rs.getObject("device_id", UUID.class),
-                        rs.getTimestamp("created_at").toInstant()));
+                        rs.getTimestamp("created_at").toInstant(),
+                        rs.getObject("oauth_family_id", UUID.class)));
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("Unable to read a harness enrollment", ex);

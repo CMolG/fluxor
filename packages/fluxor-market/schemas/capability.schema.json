@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capability.schema.json",
+  "title": "Capability manifest",
+  "description": "What a client can do beyond its base tools (a design route, a browser, a local review) and how to use it. The sibling `<id>.md` says how to use it. Kept inside the schema subset the Java SchemaStore supports, because projects register their own capabilities against this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "kind", "version", "summary", "providers", "surfaces", "roles", "toolTier", "useWhen",
+               "avoidWhen", "approaches", "readiness", "costClass"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "$ref": "common.schema.json#/$defs/atomId" },
+    "kind": { "const": "capability" },
+    "version": { "$ref": "common.schema.json#/$defs/version" },
+    "stability": { "$ref": "common.schema.json#/$defs/stability" },
+    "aliases": { "$ref": "common.schema.json#/$defs/aliases" },
+    "summary": { "$ref": "common.schema.json#/$defs/description" },
+    "providers": {
+      "description": "Who provides it, as `anthropic-subscription`, `anthropic-api` or a project's own provider id.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+      "uniqueItems": true
+    },
+    "unavailableOn": {
+      "description": "Providers and operating systems where it does not work: bedrock, vertex, foundry, api-key, macos, windows, linux, wsl.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+      "uniqueItems": true
+    },
+    "surfaces": {
+      "description": "The clients that carry it, each with the first version that does.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "minVersion": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" }
+        }
+      }
+    },
+    "os": {
+      "type": "array",
+      "items": { "enum": ["macos", "windows", "linux", "wsl"] },
+      "uniqueItems": true
+    },
+    "models": {
+      "description": "`provider/model` entries it works with. Empty or absent: any model.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9-]+/[A-Za-z0-9._-]+$" },
+      "uniqueItems": true
+    },
+    "roles": {
+      "description": "Roles allowed to use it.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/atomId" },
+      "uniqueItems": true
+    },
+    "toolTier": { "$ref": "common.schema.json#/$defs/toolTier" },
+    "useWhen": { "type": "string", "minLength": 10 },
+    "avoidWhen": { "type": "string", "minLength": 10 },
+    "approaches": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "invoke", "inputs", "evidence"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/atomId" },
+          "invoke": { "type": "string", "minLength": 1 },
+          "inputs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "evidence": {
+            "description": "What an execution must leave behind to count as run.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "setup": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "person"],
+        "properties": {
+          "step": { "type": "string", "minLength": 1 },
+          "person": { "description": "True when only a person can do it.", "type": "boolean" }
+        }
+      }
+    },
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check", "expect"],
+      "properties": {
+        "check": { "type": "string", "minLength": 1 },
+        "expect": { "type": "string", "minLength": 1 }
+      }
+    },
+    "costClass": { "enum": ["free", "session", "metered", "paid"] },
+    "satisfies": {
+      "description": "The abstract capability ids (`requires.capabilities`) this one provides.",
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/capability" },
+      "uniqueItems": true
+    },
+    "tools": {
+      "description": "The tool names a mod's `attachTools` and `blockTools` use for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "attach": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "block": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+      }
+    }
+  }
+}

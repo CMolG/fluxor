@@ -17,6 +17,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "card_refs.py"
 class CardRefs(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
         (self.root / "src").mkdir()
         (self.root / "src" / "client.ts").write_text(
             "// card://PROJ-12 [temporary]: retry 429s until the upstream SDK backs off itself\n"

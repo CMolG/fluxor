@@ -1,0 +1,16 @@
+databaseChangeLog:
+  - changeSet:
+      id: 126-fluxor-role-download
+      author: javadaba
+      context: default
+      comment: >
+        JAVA-2282: how many times each role file was downloaded from the public roles catalog.
+        One counter per role id and nothing else: no account, no address, no time of each
+        download, so a count never says who downloaded. Expand only.
+      changes:
+        - sql:
+            sql: |
+              create table if not exists fluxor_role_download (
+                role_id text primary key check (role_id ~ '^[a-z0-9][a-z0-9-]{0,79}$'),
+                downloads bigint not null check (downloads >= 0)
+              );

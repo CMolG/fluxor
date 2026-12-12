@@ -67,6 +67,14 @@ class DecisionPolicy(unittest.TestCase):
         self.assertIn("`decisionPolicy`", step.group(1))
         self.assertIn("Decided by:", step.group(1))
 
+    def test_the_readiness_reference_respects_the_same_boundary(self):
+        readiness = (SKILL / "references" / "readiness.md").read_text()
+        section = readiness.split("## Who answers", 1)[1].split("## With the requirements pipeline", 1)[0]
+        self.assertIn("decisionPolicy", section)
+        self.assertIn("reversible", section)
+        self.assertNotIn("Five to ten questions", section)
+        self.assertNotIn("A missing business decision is a wall", PROTOCOL)
+
     def test_the_key_is_in_the_config_table_and_the_schema(self):
         self.assertRegex(PROTOCOL, re.compile(r"^\| `decisionPolicy` \| none \|", re.M))
         schema = json.loads((SKILL / "config.schema.json").read_text())

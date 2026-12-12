@@ -1,0 +1,36 @@
+{
+  "$schema": "../../schemas/flow.schema.json",
+  "id": "prompt-chaining",
+  "kind": "flow",
+  "version": "1.0.0",
+  "stability": "experimental",
+  "recommendedComplexity": "medium",
+  "cost": "finite",
+  "icon": "MdAccountTree",
+  "iconLibrary": "react-icons/md",
+  "description": "Split a task into fixed steps where each model call works on the result of the last. Use it when the task has a clear order and every step is easier on its own.",
+  "tags": [
+    "pattern",
+    "finite"
+  ],
+  "steps": [
+    {
+      "id": "draft",
+      "prompt": "Write a first version that answers the request."
+    },
+    {
+      "id": "improve",
+      "prompt": "Check the draft against the request and repair any gaps.",
+      "prevStepIds": [
+        "draft"
+      ]
+    },
+    {
+      "id": "format",
+      "prompt": "Put the improved draft in the requested format.",
+      "prevStepIds": [
+        "improve"
+      ]
+    }
+  ]
+}

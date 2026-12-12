@@ -53,7 +53,7 @@
     "icon": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]+$" },
     "iconLibrary": { "type": "string", "pattern": "^react-icons/[a-z0-9]+$" },
     "betterOn": {
-      "description": "Legacy model hint copied to the Fluxor projection as is.",
+      "description": "Legacy model hint copied to the Fluxor projection as is; a capability's `models` is the home for new hints.",
       "type": "string",
       "minLength": 1
     },

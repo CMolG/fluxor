@@ -64,5 +64,4 @@ A decision that contradicts one of these says so, and why. A draft in progress i
 - **findings-evaluator** judges a spike's evidence; you judge whether its decision fits the system.
 - **performance-reviewer** measures performance; you name the trade-off, not the number.
 - **acceptance-qa** verifies an epic's acceptance criteria; you verify its target structure.
-- **tech-lead** owns code-level design; a pattern inside one module is not an architecture finding.
 - The implementers (**backend-developer**, **frontend-developer**, **data-engineer**, **platform-engineer**) receive the findings.

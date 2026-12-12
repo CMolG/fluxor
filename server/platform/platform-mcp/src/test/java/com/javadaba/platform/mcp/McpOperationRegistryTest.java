@@ -160,6 +160,72 @@ class McpOperationRegistryTest {
     }
 
     @Test
+    void aStatusReportsTextSentAsStatusOrMessageIsRenamedToText() {
+        McpOperation<String> report = echoing("cards.reportStatus", List.of("text"), List.of());
+
+        assertThat(answer(report, """
+                {"status": "working"}""")).isEqualTo(json("""
+                {"text": "working"}"""));
+        assertThat(answer(report, """
+                {"message": "working"}""")).isEqualTo(json("""
+                {"text": "working"}"""));
+    }
+
+    @Test
+    void anUnknownOperationNamesTheKeysThatStartTheSameWay() {
+        McpOperationRegistry<String> table = new McpOperationRegistry<>(
+                List.of(echoing("cards.comment", List.of("text"), List.of()),
+                        echoing("docs.list", List.of(), List.of())));
+
+        assertThatThrownBy(() -> table.query("c", "cards.comments", json("{}")))
+                .isInstanceOf(McpToolException.class)
+                .hasMessageContaining("Did you mean: cards.comment?")
+                .hasMessageNotContaining("docs.list");
+    }
+
+    @Test
+    void aMissingParameterTakesItsDefaultOnlyWhenTheCallLacksItAndTheOperationDeclaresIt() {
+        McpOperationRegistry<String> table = new McpOperationRegistry<>(
+                List.of(echoing("cards.next", List.of("projectId"), List.of()),
+                        echoing("docs.list", List.of(), List.of())));
+        Map<String, McpParamDefault> defaults = Map.of("projectId",
+                McpParamDefault.of(() -> MAPPER.getNodeFactory().textNode("P1")));
+
+        assertThat(table.query("c", "cards.next", json("{}"), defaults)).isEqualTo(json("""
+                {"projectId": "P1"}"""));
+        assertThat(table.query("c", "cards.next", json("""
+                {"projectId": "mine"}"""), defaults)).isEqualTo(json("""
+                {"projectId": "mine"}"""));
+        assertThat(table.query("c", "docs.list", json("{}"), defaults)).isEqualTo(json("{}"));
+    }
+
+    /** card://JAVA-2602: a default reads the call's other params, after its aliases are renamed. */
+    @Test
+    void aDefaultReadsTheCallsOtherParamsAfterTheirAliasesAreRenamed() {
+        McpOperationRegistry<String> table = new McpOperationRegistry<>(
+                List.of(echoing("cards.get", List.of("projectId", "keyOrId"), List.of())));
+        Map<String, McpParamDefault> defaults = Map.of("projectId", params -> MAPPER.getNodeFactory()
+                .textNode("project-of-" + params.path("keyOrId").asText()));
+
+        assertThat(table.query("c", "cards.get", json("""
+                {"key": "OFF-1"}"""), defaults)).isEqualTo(json("""
+                {"keyOrId": "OFF-1", "projectId": "project-of-OFF-1"}"""));
+    }
+
+    @Test
+    void aDefaultThatRefusesStopsTheCallBeforeItsHandler() {
+        McpOperationRegistry<String> table = new McpOperationRegistry<>(
+                List.of(echoing("cards.get", List.of("projectId", "keyOrId"), List.of())));
+        Map<String, McpParamDefault> defaults = Map.of("projectId", params -> {
+            throw McpToolException.invalid("projectId is ambiguous", "/params/projectId");
+        });
+
+        assertThatThrownBy(() -> table.query("c", "cards.get", json("""
+                {"keyOrId": "OFF-1"}"""), defaults))
+                .isInstanceOf(McpToolException.class).hasMessageContaining("ambiguous");
+    }
+
+    @Test
     void theCallersNodeIsNeverWrittenTo() {
         McpOperation<String> get = echoing("cards.get", List.of("keyOrId"), List.of());
         JsonNode sent = json("""

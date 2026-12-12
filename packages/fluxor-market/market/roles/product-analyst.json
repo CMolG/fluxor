@@ -2,7 +2,7 @@
   "$schema": "../../schemas/role.schema.json",
   "id": "product-analyst",
   "kind": "role",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "icon": "MdFactCheck",
   "iconLibrary": "react-icons/md",
   "description": "Refines a need into a card with a problem statement, the outcome it serves, verifiable acceptance criteria and explicit out-of-scope, and splits work that is too large into vertical, independently deliverable slices.",
@@ -14,7 +14,8 @@
     "acceptance-criteria",
     "user-stories",
     "backlog",
-    "invest"
+    "invest",
+    "interactive"
   ],
   "domains": [
     "universal"

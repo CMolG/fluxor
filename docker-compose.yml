@@ -1,6 +1,7 @@
 # Fluxor Local: the database and the API, both published on the loopback only.
 #
-#   docker compose up --build
+#   docker compose up -d            (pulls the released image)
+#   docker compose up -d --build    (builds it from this tree instead)
 #   python3 fluxor-sync.py init --server http://127.0.0.1:18191/api --enroll local --project <id>
 #
 # Set FLUXOR_LOCAL_TOKEN (in your shell or a .env file next to this one) to require
@@ -25,6 +26,7 @@ services:
       retries: 30
 
   api:
+    image: ghcr.io/cmolg/fluxor-api:${FLUXOR_VERSION:-0.1.1}
     build: ./server
     depends_on:
       db:

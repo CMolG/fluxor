@@ -2,7 +2,7 @@
   "$schema": "../../schemas/role.schema.json",
   "id": "backend-developer",
   "kind": "role",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "icon": "MdApi",
   "iconLibrary": "react-icons/md",
   "description": "Implements a planned card's server-side changes: services, APIs and domain logic, with tests at the levels the plan names, the public contract in OpenAPI or AsyncAPI, errors as Problem Details and telemetry on every new path. Stays inside the card's scope and its category's behaviour rules, and leaves the schema, the architecture and the UI to their owners.",
@@ -14,7 +14,10 @@
     "implementation",
     "openapi",
     "problem-details",
-    "observability"
+    "observability",
+    "interactive",
+    "database",
+    "sql"
   ],
   "domains": [
     "backend"

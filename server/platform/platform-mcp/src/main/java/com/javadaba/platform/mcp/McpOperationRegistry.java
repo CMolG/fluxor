@@ -2,6 +2,7 @@ package com.javadaba.platform.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.networknt.schema.JsonSchema;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.SpecVersion;
@@ -36,6 +37,7 @@ public class McpOperationRegistry<C> {
 
     public McpOperationRegistry(List<McpOperation<C>> operations) {
         this.operations = List.copyOf(operations);
+        McpToolName.requireProjectable(this.operations.stream().map(McpOperation::key).toList());
         for (McpOperation<C> op : this.operations) {
             if (byKey.put(op.key(), op) != null) {
                 throw new IllegalArgumentException("Duplicate MCP operation key: " + op.key());
@@ -59,12 +61,18 @@ public class McpOperationRegistry<C> {
     }
 
     public Object query(C caller, String key, JsonNode rawParams) {
-        McpOperation<C> op = find(key)
-                .orElseThrow(() -> new McpToolException("unknown_operation", "No such operation: " + key, "/operation",
-                        null));
+        return query(caller, key, rawParams, Map.of());
+    }
+
+    /**
+     * As {@link #query(Object, String, JsonNode)}, with a default for a parameter the call left out
+     * (card://JAVA-2189: 732 refusals lacked {@code projectId}). A default answers {@code null} when it
+     * has no certain value, and is asked only when the operation declares the name and the call lacks it.
+     */
+    public Object query(C caller, String key, JsonNode rawParams, Map<String, McpParamDefault> defaults) {
+        McpOperation<C> op = operation(key);
+        JsonNode params = prepare(key, rawParams, defaults);
         Input input = inputs.computeIfAbsent(op.key(), k -> inputOf(op));
-        JsonNode params = McpParamAliases.apply(input.shape(),
-                rawParams == null || rawParams.isNull() ? MAPPER.createObjectNode() : rawParams);
         var errors = input.schema().validate(params);
         if (!errors.isEmpty()) {
             String violations = errors.stream().map(ValidationMessage::getMessage).collect(Collectors.joining("; "));
@@ -72,6 +80,47 @@ public class McpOperationRegistry<C> {
                     errors.iterator().next().getInstanceLocation().toString());
         }
         return op.handler().handle(caller, params);
+    }
+
+    /**
+     * A call's parameters as its handler and its caller see them: aliases renamed, then the defaults of what it left
+     * out (card://JAVA-2602: before the caller is resolved, so an inferred project labels the caller too). A copy;
+     * the call's own node is never written to. Throws what a default throws.
+     */
+    public JsonNode prepare(String key, JsonNode rawParams, Map<String, McpParamDefault> defaults) {
+        McpOperation<C> op = operation(key);
+        Input input = inputs.computeIfAbsent(op.key(), k -> inputOf(op));
+        JsonNode params = McpParamAliases.apply(input.shape(),
+                rawParams == null || rawParams.isNull() ? MAPPER.createObjectNode() : rawParams);
+        if (params.isObject()) {
+            ObjectNode filled = (ObjectNode) params;
+            defaults.forEach((name, fallback) -> {
+                if (input.shape().declares(name) && !filled.hasNonNull(name)) {
+                    JsonNode value = fallback.valueFor(filled);
+                    if (value != null) {
+                        filled.set(name, value);
+                    }
+                }
+            });
+        }
+        return params;
+    }
+
+    private McpOperation<C> operation(String key) {
+        return find(key).orElseThrow(() -> new McpToolException("unknown_operation",
+                "No such operation: " + key + nearest(key), "/operation", null));
+    }
+
+    /**
+     * card://JAVA-2189: 63 calls named an operation that does not exist (a plural {@code cards.comments}).
+     * The answer lists the keys that share its namespace and start the same way, so one retry names the right one.
+     */
+    private String nearest(String key) {
+        String namespace = key.contains(".") ? key.substring(0, key.indexOf('.') + 1) : key;
+        String stem = key.length() > 1 ? key.substring(0, key.length() - 1) : key;
+        List<String> close = operations.stream().map(McpOperation::key)
+                .filter(k -> k.startsWith(stem) || k.startsWith(namespace)).limit(8).toList();
+        return close.isEmpty() ? "" : ". Did you mean: " + String.join(", ", close) + "?";
     }
 
     private static Input inputOf(McpOperation<?> op) {

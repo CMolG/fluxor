@@ -205,6 +205,15 @@
                 "minLength": 1
               }
             },
+            "packages": {
+              "description": "Directory glob(s), one directory per feature package inside a module (e.g. \"backend/apps/app-api/src/main/java/x/api/*\"). They are `route` targets searched after the contexts, so a concept that lives in an app (not a context) is answered. Default: none.",
+              "type": ["string", "array"],
+              "minLength": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
             "domainSuffix": {
               "description": "Marks the module whose types are the context's vocabulary. Default: \"-domain\".",
               "type": "string",

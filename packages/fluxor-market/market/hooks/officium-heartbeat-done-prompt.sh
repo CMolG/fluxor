@@ -18,6 +18,7 @@ while [[ $rest =~ $re ]]; do
   rest="${rest#*"${BASH_REMATCH[0]}"}"
   ticker="$state/$session.${BASH_REMATCH[1]}.tick"
   [ -f "$ticker" ] || continue
+  case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "${ticker%/*}" ] || exit 0 ;; esac
   read -r pid <"$ticker"
   rm -f "$ticker"
   [ -n "$pid" ] && kill "$pid" 2>/dev/null

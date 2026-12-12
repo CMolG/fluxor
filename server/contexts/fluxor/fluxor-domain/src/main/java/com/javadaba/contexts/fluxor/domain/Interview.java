@@ -2,6 +2,7 @@ package com.javadaba.contexts.fluxor.domain;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -10,6 +11,11 @@ import java.util.UUID;
  */
 public record Interview(UUID id, UUID accountId, String role, String formVersion, Instant startedAt,
         Instant updatedAt) {
+
+    public static String packId(String role, String subject) {
+        String slug = subject.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        return role.replaceFirst("^ceet-", "") + "-" + (slug.isEmpty() ? "me" : slug);
+    }
 
     /**
      * One question's row: its verbatim answer with the follow-ups to it, or the reason it was skipped.

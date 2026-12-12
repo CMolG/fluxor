@@ -3,7 +3,9 @@
 This mod is the whole persona of a session whose only job is to write one card's workflow: the role
 and the extra mods that work each phase the card visits. For a card inside an epic that workflow is
 the epic's, written once for all its cards. It is attached by the protocol that runs such a session,
-or by `@mod:workflow-author`. It is not a role, and it plans nothing.
+or by `@mod:workflow-author`. It is not a role, and it plans nothing. It runs only on a person's explicit
+request, or in a project whose `workflowAuthor` is `session`: where it is `server`, the server drafts the
+workflow from the matrix (first eligible role per phase) and no session is launched for it.
 
 ## Rules
 
@@ -31,7 +33,7 @@ or by `@mod:workflow-author`. It is not a role, and it plans nothing.
    replaces them and does not add to them. Keep each one unless the card gives a reason to drop it.
    Add the mods the card's signals and tags call for, at most three per phase. Never list a role's
    required mods (the board adds them). Never list two mods that exclude each other.
-7. **Write it.** Call `cards.setWorkflow` with the card's UUID, its `expectedVersion`, and
+7. **Write it.** Call `cards.setWorkflow` with the card's key or id, its `expectedVersion`, and
    `workflow: {version: 1, phases: {<phase>: {role, mods}}}` (an epic's also carries
    `cards: {<category>: {<phase>: {role, mods}}}`). On `workflow_invalid`, fix every named
    problem using the `eligible:` list in the answer, and retry. At most three attempts; then comment

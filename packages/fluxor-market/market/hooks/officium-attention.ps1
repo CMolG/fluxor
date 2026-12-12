@@ -24,8 +24,13 @@ function Read-Token {
 if ($Mode -eq 'put') {
   if ($Session -notmatch '^[A-Za-z0-9_-]{1,128}$' -or $Reason -notmatch '^(permission_prompt|elicitation_dialog)$') { exit 0 }
   $api = [string]$env:OFFICIUM_API_URL
-  if (-not $api) { $api = '{{OFFICIUM_API}}' }
-  if ($api.StartsWith('{{')) { $api = 'https://javadaba.com/api' }   # installed without the param
+  if (-not $api) {   # apiUrl in <harness>/config/backlog.json, else production
+    $h = $env:HARNESS_DIR
+    if (-not $h) { $root = $env:CLAUDE_PROJECT_DIR; if (-not $root) { $root = (git rev-parse --show-toplevel 2>$null); if (-not $root) { $root = (Get-Location).Path } }; $h = Join-Path $root '.harness' }
+    $cfg = Join-Path $h 'config/backlog.json'
+    if (Test-Path $cfg) { try { $api = [string](Get-Content -Raw $cfg | ConvertFrom-Json).apiUrl } catch { $api = '' } }
+  }
+  if ($api -notmatch '^https?://[^\s''"\\]+$') { $api = 'https://javadaba.com/api' }
   $json = [ordered]@{ blocked = $true; reason = $Reason } | ConvertTo-Json -Compress
   Invoke-WebRequest -UseBasicParsing -Method Put -Uri "$($api.TrimEnd('/'))/officium/v1/sessions/$Session/attention" -TimeoutSec 3 `
     -Headers @{ Authorization = "Bearer $(Read-Token)" } -ContentType 'application/json; charset=utf-8' `

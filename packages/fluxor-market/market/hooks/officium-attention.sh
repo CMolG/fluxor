@@ -10,7 +10,7 @@
 # Silent with no token, for any other notification, for an odd session id, and in an autonomous
 # loop, whose sessions run without prompts: AUTOLOOP_SLOT set, or OFFICIUM_SESSIONS=0. Token:
 # OFFICIUM_HEARTBEAT_TOKEN, or the file OFFICIUM_HEARTBEAT_TOKEN_FILE (default
-# ~/.config/officium/heartbeat-token). API: OFFICIUM_API_URL, else {{OFFICIUM_API}}. Builtins only
+# ~/.config/officium/heartbeat-token). API: OFFICIUM_API_URL, else `apiUrl` in config/backlog.json, else production. Builtins only
 # and no jq; the request is detached, so a dead network never holds the prompt; the mark lives in a
 # per-user 0700 folder; the token reaches curl through --config on stdin, never its argv.
 
@@ -39,12 +39,17 @@ token="${token//[[:space:]]/}"
 
 state="${XDG_RUNTIME_DIR:-$HOME/.cache}/officium/attention"
 [ -d "$state" ] || mkdir -p "$state" 2>/dev/null || exit 0
-case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "$state" ] || exit 0 ;; esac
+case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "$state" ] && chmod 700 "$state" 2>/dev/null || exit 0 ;; esac
 : >"$state/$session.blocked"
 
 api="${OFFICIUM_API_URL:-}"
-[ -n "$api" ] || api='{{OFFICIUM_API}}'
-case "$api" in '{{'*) api='https://javadaba.com/api' ;; esac   # installed without the param
+if [ -z "$api" ]; then   # apiUrl in <harness>/config/backlog.json, else production
+  _h="${HARNESS_DIR:-}"
+  [ -n "$_h" ] || _h="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.harness"
+  _re='"apiUrl"[[:space:]]*:[[:space:]]*"(https?://[^"[:space:]]+)"'
+  [ -r "$_h/config/backlog.json" ] && [[ $(tr -d '\r\n' <"$_h/config/backlog.json") =~ $_re ]] && api="${BASH_REMATCH[1]}"
+fi
+case "$api" in "" | *\\* | *\"* | *\'*) api='https://javadaba.com/api' ;; esac
 {
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\ndata-binary = "{\\"blocked\\":true,\\"reason\\":\\"%s\\"}"\n' \
     "$token" "$reason" \

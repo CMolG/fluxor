@@ -37,6 +37,35 @@ class HarnessServiceTest {
     }
 
     @Test
+    void aNewProjectTellsWhoStartedItAndAFailingObserverDoesNotFailIt() {
+        java.util.List<HarnessProjectCreated> fired = new java.util.ArrayList<>();
+        HarnessService withEvent = new HarnessService(repo, new FakeOfficiumProjects());
+        withEvent.created = event(fired, false);
+
+        withEvent.createProject(account, "second", null);
+
+        assertThat(fired).containsExactly(new HarnessProjectCreated(account));
+        withEvent.created = event(fired, true);
+        withEvent.createProject(account, "third", null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static jakarta.enterprise.event.Event<HarnessProjectCreated> event(
+            java.util.List<HarnessProjectCreated> into, boolean failing) {
+        return (jakarta.enterprise.event.Event<HarnessProjectCreated>) java.lang.reflect.Proxy.newProxyInstance(
+                jakarta.enterprise.event.Event.class.getClassLoader(),
+                new Class<?>[]{jakarta.enterprise.event.Event.class}, (proxy, method, args) -> {
+                    if ("fire".equals(method.getName())) {
+                        if (failing) {
+                            throw new IllegalStateException("an observer broke");
+                        }
+                        into.add((HarnessProjectCreated) args[0]);
+                    }
+                    return null;
+                });
+    }
+
+    @Test
     void aNewProjectIsEmptyAtRevisionZero() {
         assertThat(project.name()).isEqualTo("javadaba-webpage");
         assertThat(project.revision()).isZero();
@@ -132,6 +161,45 @@ class HarnessServiceTest {
         assertThat(harness.project().revision()).isEqualTo(1);
         assertThat(harness.items()).extracting(e -> e.item().itemKey()).containsExactly("backlog", "english");
         assertThat(harness.items().get(0).item().params()).isEqualTo(Map.of("OFFICIUM_PROJECT_ID", "p-1"));
+    }
+
+    private static final String ID = "6b1d3c5e-2f4a-4c8e-9a7b-0d5e8f1a2c34";
+
+    private void addPlaceholderPreset() {
+        repo.addItem(item("local-officium", 1, HarnessItemKind.PRESET, Map.of("items", List.of(
+                Map.of("key", "backlog", "params", Map.of("project", Map.of("id", "{{OFFICIUM_PROJECT_ID}}"))),
+                Map.of("key", "english", "version", 1)))));
+    }
+
+    @Test
+    void aProjectIdGivenAtApplyLandsOnlyInTheItemsThatNameItAsOneRevision() {
+        addPlaceholderPreset();
+        var harness = service.applyPreset(account, project.id(), "local-officium", 0,
+                Map.of("OFFICIUM_PROJECT_ID", ID));
+
+        assertThat(harness.project().revision()).isEqualTo(1);
+        assertThat(harness.items().get(0).item().params()).containsEntry("OFFICIUM_PROJECT_ID", ID);
+        assertThat(harness.items().get(1).item().params()).isEmpty();
+    }
+
+    @Test
+    void aProjectIdThatIsNotAUuidIsRefusedAndWritesNothing() {
+        addPlaceholderPreset();
+        assertThatThrownBy(() -> service.applyPreset(account, project.id(), "local-officium", 0,
+                Map.of("OFFICIUM_PROJECT_ID", "not-an-id")))
+                .isInstanceOfSatisfying(FluxorException.class, ex -> {
+                    assertThat(ex.code()).isEqualTo("invalid_officium_project_id");
+                    assertThat(ex.httpStatus()).isEqualTo(422);
+                });
+        assertThat(service.project(account, project.id()).project().revision()).isZero();
+    }
+
+    @Test
+    void anyOtherParamNameIsRefused() {
+        addPlaceholderPreset();
+        assertThatThrownBy(() -> service.applyPreset(account, project.id(), "local-officium", 0, Map.of("X", ID)))
+                .isInstanceOfSatisfying(FluxorException.class,
+                        ex -> assertThat(ex.code()).isEqualTo("harness_preset_param_unknown"));
     }
 
     @Test

@@ -91,7 +91,7 @@ final class FakeHarnessRepository implements HarnessRepository, HarnessOwnItemRe
                 ? new HarnessItem(i.key(), i.version(), i.kind(),
                         i.title(), i.description(), i.body(), i.spec(), i.provenance(), i.marketVersion(),
                         i.contentHash(),
-                        ownership)
+                        ownership, i.forkedFrom())
                 : i);
     }
 
@@ -99,6 +99,22 @@ final class FakeHarnessRepository implements HarnessRepository, HarnessOwnItemRe
     public List<HarnessProjectItem> followers(String key) {
         return items.values().stream().flatMap(rows -> rows.values().stream())
                 .filter(i -> i.itemKey().equals(key) && i.followsLatest() && i.active()).toList();
+    }
+
+    @Override
+    public List<MarketFollower> marketFollowersBehind() {
+        List<MarketFollower> behind = new java.util.ArrayList<>();
+        items.values().stream().flatMap(rows -> rows.values().stream())
+                .filter(i -> i.followsLatest() && i.active() && !i.itemKey().contains(".")).forEach(i -> {
+                    HarnessItem newest = catalog.stream().filter(c -> c.key().equals(i.itemKey()) && !c.own())
+                            .max(Comparator.comparingInt(HarnessItem::version)).orElse(null);
+                    HarnessItem pinned = findItem(i.itemKey(), i.itemVersion()).orElse(null);
+                    if (newest != null && newest.version() > i.itemVersion()) {
+                        behind.add(new MarketFollower(i, newest.version(),
+                                pinned == null ? null : pinned.marketVersion(), newest.marketVersion()));
+                    }
+                });
+        return behind;
     }
 
     @Override

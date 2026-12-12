@@ -2,7 +2,7 @@
   "$comment": "Backlog settings for the backlog skill. Keys: see its SKILL.md.",
   "provider": "officium",
   "mcpServer": "officium",
-  "mcpUrl": "https://javadaba.com/api/officium/mcp",
+  "apiUrl": "https://javadaba.com/api",
   "boardUrl": "https://javadaba.com/officium/app",
   "project": {
     "id": "00000000-0000-0000-0000-000000000000",
@@ -22,6 +22,7 @@
   "sprints": "auto",
   "machineName": "hostname",
   "statusReportMinutes": 10,
+  "decisions": { "docPrefix": "adr/" },
   "codeReferences": {
     "scheme": "card"
   }

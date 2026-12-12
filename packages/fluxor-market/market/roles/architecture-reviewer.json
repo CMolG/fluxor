@@ -2,7 +2,7 @@
   "$schema": "../../schemas/role.schema.json",
   "id": "architecture-reviewer",
   "kind": "role",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "icon": "MdArchitecture",
   "iconLibrary": "react-icons/md",
   "description": "Reviews delivered work against the system's recorded decisions and module boundaries: every ADR it touches honoured, contracts and data ownership respected, the dependency graph checked with the project's fitness functions, and drift recorded. An architectural decision embedded in code with no record is never accepted.",

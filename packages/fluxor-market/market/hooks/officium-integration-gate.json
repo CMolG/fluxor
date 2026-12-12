@@ -1,0 +1,23 @@
+{
+  "$schema": "../../schemas/hook.schema.json",
+  "id": "officium-integration-gate",
+  "kind": "hook",
+  "version": "1.0.1",
+  "description": "Before an agent moves an Officium card into review (or completes a checkpoint), merges its commit with the fetched control branch and runs the project's checks on the merged tree; a conflict or a red check is refused with the files and the output, so the same session fixes it.",
+  "tags": [
+    "officium",
+    "backlog",
+    "agents"
+  ],
+  "event": "preTool",
+  "tools": [
+    "any"
+  ],
+  "timeoutMs": 600000,
+  "requires": {
+    "atoms": [
+      "backlog"
+    ]
+  },
+  "sends": null
+}

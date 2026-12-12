@@ -1,0 +1,56 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "computer-use-cli",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Lets Claude Code control the desktop. In the CLI it works on macOS only.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key",
+    "windows",
+    "linux",
+    "wsl"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli"
+    }
+  ],
+  "os": [
+    "macos"
+  ],
+  "roles": [
+    "qa-engineer"
+  ],
+  "toolTier": "write",
+  "useWhen": "A check needs a native application window that no browser tool can reach.",
+  "avoidWhen": "The machine runs Windows or Linux; the seed marks it unavailable there.",
+  "approaches": [
+    {
+      "id": "desktop",
+      "invoke": "computer use",
+      "inputs": [
+        "the task on screen"
+      ],
+      "evidence": [
+        "a screenshot"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "step": "Grant the screen and accessibility permissions in macOS settings.",
+      "person": true
+    }
+  ],
+  "readiness": {
+    "check": "computer use",
+    "expect": "a screenshot is taken"
+  },
+  "costClass": "metered"
+}

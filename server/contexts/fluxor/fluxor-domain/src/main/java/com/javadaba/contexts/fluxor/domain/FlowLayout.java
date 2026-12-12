@@ -54,7 +54,27 @@ public final class FlowLayout {
             int y = rowsUsed.merge(column.get(stepId), 1, Integer::sum) * ROW - ROW + NOTE_HEIGHT + GAP;
             nodes.add(stepNode(step, x, y));
             for (String dep : dependsOn.get(stepId)) {
-                edges.add(edge("link:" + dep + ":" + stepId, dep, stepId, "right", "left", "link"));
+                Map<String, Object> linked = edge("link:" + dep + ":" + stepId, dep, stepId, "right", "left", "link");
+                for (Map<String, Object> source : steps) {
+                    if (!dep.equals(source.get("id")) || !(source.get("route") instanceof Map<?, ?> route))
+                        continue;
+                    for (Object rawBranch : (List<?>) route.get("branches")) {
+                        Map<?, ?> branch = (Map<?, ?>) rawBranch;
+                        if (stepId.equals(branch.get("stepId"))) {
+                            Map<String, Object> keyed = new LinkedHashMap<>();
+                            keyed.put("key", branch.get("key"));
+                            if (branch.get("key").equals(route.get("default")))
+                                keyed.put("default", true);
+                            linked.put("branch", keyed);
+                        }
+                    }
+                }
+                edges.add(linked);
+            }
+            if (step.get("gate") instanceof Map<?, ?> gate && gate.get("requestChangesTo") instanceof String back) {
+                Map<String, Object> returned = edge("gate-return:" + stepId, stepId, back, "bottom", "bottom", "loop");
+                returned.put("maxIterations", gate.get("maxRounds"));
+                edges.add(returned);
             }
             if (step.get("context") instanceof Map<?, ?> context) {
                 Set<String> primary = FlowInputs.primary(step);
@@ -86,6 +106,9 @@ public final class FlowLayout {
                 Map<String, Object> edge = edge((String) loop.get("id"), (String) loop.get("sourceStepId"),
                         (String) loop.get("targetStepId"), "bottom", "bottom", "loop");
                 edge.put("maxIterations", FlowGraph.clampIterations(loop.get("maxIterations")));
+                if (loop.get("exit") != null) {
+                    edge.put("exit", loop.get("exit"));
+                }
                 edges.add(edge);
             }
         }
@@ -123,6 +146,14 @@ public final class FlowLayout {
             if (step.get(field) != null) {
                 node.put(field, step.get(field));
             }
+        }
+        if (step.get("gate") instanceof Map<?, ?> gate) {
+            Map<String, Object> settings = new LinkedHashMap<>();
+            settings.put("approvers", gate.get("approvers"));
+            if (gate.get("remindAfterDays") != null) {
+                settings.put("remindAfterDays", gate.get("remindAfterDays"));
+            }
+            node.put("gate", settings);
         }
         return node;
     }

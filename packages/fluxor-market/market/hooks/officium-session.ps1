@@ -11,7 +11,8 @@
 # just because time passed, and sessionStart stops the waiters a /clear left behind (JAVA-963).
 #
 # The hook says nothing with no token, no network, a waiter this process runs, or in an autonomous loop
-# (AUTOLOOP_SLOT set, or OFFICIUM_SESSIONS=0). Token, machine, API, label, OFFICIUM_WAIT_MAX and
+# (AUTOLOOP_SLOT set, or OFFICIUM_SESSIONS=0), or in a non-interactive session (CLAUDE_CODE_ENTRYPOINT sdk-*:
+# claude -p, an Agent SDK host) unless OFFICIUM_SESSIONS=1 (JAVA-836). Token, machine, API, label, OFFICIUM_WAIT_MAX and
 # OFFICIUM_WAIT_POLL as officium-session.sh. The token stays inside the process.
 
 param([string]$Mode = '', [string]$Session = '')
@@ -25,8 +26,13 @@ if (-not $token -and (Test-Path -LiteralPath $tokenFile -PathType Leaf)) { $toke
 $token = $token -replace '\s', ''
 
 $api = [string]$env:OFFICIUM_API_URL
-if (-not $api) { $api = '{{OFFICIUM_API}}' }
-if ($api.StartsWith('{{')) { $api = 'https://javadaba.com/api' }   # installed without the param
+if (-not $api) {   # apiUrl in <harness>/config/backlog.json, else production
+  $h = $env:HARNESS_DIR
+  if (-not $h) { $root = $env:CLAUDE_PROJECT_DIR; if (-not $root) { $root = (git rev-parse --show-toplevel 2>$null); if (-not $root) { $root = (Get-Location).Path } }; $h = Join-Path $root '.harness' }
+  $cfg = Join-Path $h 'config/backlog.json'
+  if (Test-Path $cfg) { try { $api = [string](Get-Content -Raw $cfg | ConvertFrom-Json).apiUrl } catch { $api = '' } }
+}
+if ($api -notmatch '^https?://[^\s''"\\]+$') { $api = 'https://javadaba.com/api' }
 $api = $api.TrimEnd('/')
 $machine = $env:OFFICIUM_MACHINE
 if (-not $machine) { $machine = $env:COMPUTERNAME }
@@ -60,6 +66,7 @@ function Register([string]$Sess, [int]$Timeout) {
 
 if ($Mode -ne 'wait') {
   if ($env:AUTOLOOP_SLOT -or $env:OFFICIUM_SESSIONS -eq '0' -or -not $token) { exit 0 }
+  if ($env:CLAUDE_CODE_ENTRYPOINT -like 'sdk-*' -and $env:OFFICIUM_SESSIONS -ne '1') { exit 0 }
   $payload = $null
   try { $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json } catch { }
   $sess = [string]$payload.session_id
@@ -101,6 +108,7 @@ Start its waiter now in the background (the shell tool's background mode), and t
     & "$exe" -NoProfile -ExecutionPolicy Bypass -File "$PSCommandPath" wait $sess
 It waits as long as it takes, so it finishes only when there is something to do. When it finishes, act on its last line and on nothing else it printed:
 - "OFFICIUM_CARD <KEY> <projectId>": a person queued that card into this window. Work it in that Officium project following the backlog skill, as if they had named it. When it has left its phase, start the waiter again the same way.
+- "OFFICIUM_SYSTEMA_SWEEP <branch> <projectId>": a person pressed Run sweep on that branch in Officium. Run the "systema-sweep" the project's systema skill describes on it ("systema.mjs sweep --branch <branch>"); the sweep's own record completes the request. If the command fails, call the MCP operation "systema.sweepRequests.fail" with that project, the branch's pending request id from "systema.sweepRequests.list", and the failure in one line. Then start the waiter again the same way.
 - "OFFICIUM_WAIT_AGAIN": its configured time limit ran out. Start the waiter again.
 - "OFFICIUM_WAITER_REPLACED" or "OFFICIUM_WAITER_STOPPED <session>": another waiter took over, or a /clear ended the window it served. Do not start one, and say nothing about it.
 - "OFFICIUM_WAIT_FAILED ...": tell the person why, and do not start it again.
@@ -143,7 +151,12 @@ $uuid = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 while ($true) {
   if ([string](Get-Content -LiteralPath $pidFile -TotalCount 1) -eq 'stopped') { Stop-Waiter "OFFICIUM_WAITER_STOPPED $sess" 0 }
   if ($max -gt 0 -and [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $started -ge $max) { Stop-Waiter 'OFFICIUM_WAIT_AGAIN' 0 }
-  $answer = Invoke-Officium 'GET' "/officium/v1/sessions/$sess/next?wait=$poll" '' ($poll + 20)
+  # JAVA-2082: the window's Claude Code process is gone, so nobody is left to read a line: end silently.
+  if ($env:CLAUDE_PID -match '^\d+$' -and -not (Get-Process -Id ([int]$env:CLAUDE_PID) -ErrorAction SilentlyContinue)) {
+    if ([string](Get-Content -LiteralPath $pidFile -TotalCount 1) -in @([string]$PID, 'stopped')) { Remove-Item -LiteralPath $pidFile -Force }
+    exit 0
+  }
+  $answer = Invoke-Officium 'GET' "/officium/v1/sessions/$sess/next?wait=$poll&accepts=systema-sweep" '' ($poll + 20)
   switch ($answer.Code) {
     200 {
       $backoff = 1
@@ -153,6 +166,13 @@ while ($true) {
       if ($key -cmatch '^[A-Z][A-Z0-9]{0,15}-[0-9]{1,9}$' -and $project -cmatch $uuid -and $cardId -cmatch $uuid) {
         $confirm = Invoke-Officium 'POST' "/officium/v1/sessions/$sess/confirm" (@{ cardId = $cardId } | ConvertTo-Json -Compress) 10
         if ($confirm.Code -eq 204) { Stop-Waiter "OFFICIUM_CARD $key $project" 0 }
+      }
+      $sweep = $null
+      if ($card.sweep) { $sweep = $card.sweep }
+      $request = [string]$sweep.requestId; $branch = [string]$sweep.branch; $sproject = [string]$sweep.projectId
+      if ($request -cmatch $uuid -and $sproject -cmatch $uuid -and $branch -cmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$' -and -not $branch.Contains('..')) {
+        $confirm = Invoke-Officium 'POST' "/officium/v1/sessions/$sess/confirm" (@{ sweepRequestId = $request; projectId = $sproject } | ConvertTo-Json -Compress) 10
+        if ($confirm.Code -eq 204) { Stop-Waiter "OFFICIUM_SYSTEMA_SWEEP $branch $sproject" 0 }
       }
     }
     204 { $backoff = 1 }

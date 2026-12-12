@@ -19,15 +19,20 @@
 #   - a ticker also stops on its own, within one tick, once the client process that started it (the
 #     CLAUDE_PID the hook inherits) is gone: a recycled or killed session never runs a postTool.
 #     A failed call does not run PostToolUse either: officium-heartbeat-done-failure stops it.
-# The server needs no card key: it renews whatever session this account's agent has live on this
-# machine, and never starts one. Each beat also carries the model and effort of the transcript's last
-# assistant line, read in the background send, never on the tool's path.
+# Each beat names the cards THIS client session lit (JAVA-1811: the hook sees both Claude Code's
+# session_id and its Officium MCP calls), so the server renews only those: a finished session's card
+# lapses even while a later session on the same machine keeps beating. Before the session's first
+# Officium call it names none and the server renews every card of the machine, as it always did. The
+# server starts activity only under a loop slot's lease (JAVA-2626, JAVA-2652): every action beat
+# names AUTOLOOP_PICK as `start`, and the server resolves its checkpoint when next-run leased it to
+# this machine. Each beat also carries the model and effort of the transcript's last assistant line,
+# read in the background send, never on the tool's path.
 #
 # Installing it is the opt-in. Token: OFFICIUM_HEARTBEAT_TOKEN, or the file
 # OFFICIUM_HEARTBEAT_TOKEN_FILE (default ~/.config/officium/heartbeat-token), created under
 # Officium's "Connect an agent". With no token it says so once per session and sends nothing.
-# Machine: OFFICIUM_MACHINE, else COMPUTERNAME, else hostname. API: OFFICIUM_API_URL, else
-# {{OFFICIUM_API}}. It never blocks a tool: the request is detached.
+# Machine: OFFICIUM_MACHINE, else COMPUTERNAME, else hostname. API: OFFICIUM_API_URL, else `apiUrl` in
+# <harness>/config/backlog.json, else https://javadaba.com/api. It never blocks a tool: the request is detached.
 #
 # Builtins only on the common path, and no jq: Git Bash on Windows has no jq and forks slowly
 # (~0.3 s per call), and this runs on every tool. The fields it reads are JSON strings taken
@@ -59,7 +64,7 @@ transcript="${transcript//\\\\//}"   # a Windows path comes JSON-escaped: C:\\Us
 
 state="${XDG_RUNTIME_DIR:-$HOME/.cache}/officium/heartbeat"
 [ -d "$state" ] || mkdir -p "$state" 2>/dev/null || exit 0
-case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "$state" ] || exit 0 ;; esac
+case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "$state" ] && chmod 700 "$state" 2>/dev/null || exit 0 ;; esac
 
 if [ -z "$token" ]; then
   # The marker officium-usage checks too, so a session hears it once, from whichever hook runs first.
@@ -70,8 +75,61 @@ if [ -z "$token" ]; then
   exit 0
 fi
 
+cards="$state/${session:-none}.cards"
+order="$state/${session:-none}.order"
+# The loop slot's unit, as the autoloop supervisor hands it to the session (JAVA-2626).
+pick="${AUTOLOOP_PICK//[^A-Za-z0-9@-]/}"
+
+# A spend cap stop (card://JAVA-2157): the server's last beat answered with an order for a card this
+# session lit, and send() wrote it here. The run stops at its next tool, Officium's own calls excepted
+# so the agent can still say where it stopped; a raise lifts it on the next beat, which removes the file.
+if [ -r "$order" ] && [ "${tool#mcp__officium__}" = "$tool" ]; then
+  read -r o_card o_spent o_cap o_unit <"$order"
+  printf 'Spend cap reached on %s: %s of %s (%s). Stop now: leave the work as it is, do not start another tool call, and end the turn. The card asks its person (raise, replan or reject); the loop resumes it after a raise.\n' \
+    "$o_card" "$o_spent" "$o_cap" "$o_unit" >&2
+  # The loop's supervisor sees the stop through this marker and frees the slot (JAVA-2157).
+  [ -n "${CLAUDE_PROJECT_DIR:-}" ] && [ -d "$CLAUDE_PROJECT_DIR/.claude" ] && : >"$CLAUDE_PROJECT_DIR/.claude/autoloop.held"
+  exit 2
+fi
+
+# lit <add|remove> <card>: this client session's list of the cards it lit, one id or key per line.
+lit() {
+  local line kept=""
+  while IFS= read -r line; do
+    [ -z "$line" ] || [ "$line" = "$2" ] || kept="$kept$line"$'\n'
+  done <"$cards" 2>/dev/null
+  [ "$1" = add ] && kept="$kept$2"$'\n'
+  printf '%s' "$kept" >"$cards"
+}
+
+# An Officium call: its own MCP write already renews the card, and it says which cards THIS client
+# session works (JAVA-1811). The file's existence means "this client speaks Officium's MCP", so a beat
+# carries a (possibly empty) list; any other Officium call only creates it.
 case "$tool" in
-  ''|mcp__officium__*) exit 0 ;;   # its own MCP writes already renew the card
+  '') exit 0 ;;
+  mcp__officium__discover) exit 0 ;;
+  mcp__officium__*)
+    # Two shapes (JAVA-1850): the dispatcher's `query` carries the key in `operation`; the `tools` and
+    # `core` surfaces name the tool after the key (`cards_move` for `cards.move`) and pass its params.
+    if [ "$tool" = mcp__officium__query ]; then get operation op; else op="${tool#mcp__officium__}"; op="${op/_/.}"; fi
+    get cardId card
+    [ -n "$card" ] || get key card
+    card="${card//[^A-Za-z0-9-]/}"
+    [ -e "$cards" ] || : >"$cards"
+    if [ -n "$card" ]; then
+      case "$op" in
+        cards.reportStatus) lit add "$card" ;;
+        cards.setActivelyWorking)
+          if [[ $payload =~ \"activelyWorking\"[[:space:]]*:[[:space:]]*true ]]; then lit add "$card"; else lit remove "$card"; fi ;;
+        cards.move)
+          if [[ $payload =~ \"status\"[[:space:]]*:[[:space:]]*\"doing\" ]]; then lit add "$card"; else lit remove "$card"; fi ;;
+        cards.setRunState)
+          if [[ $payload =~ \"(runState|state)\"[[:space:]]*:[[:space:]]*\"running\" ]]; then lit add "$card"; else lit remove "$card"; fi ;;
+        cards.setCheckpoint)
+          if [[ $payload =~ \"state\"[[:space:]]*:[[:space:]]*\"in_progress\" ]]; then lit add "$card"; fi ;;
+      esac
+    fi
+    exit 0 ;;
 esac
 
 get description description
@@ -94,8 +152,13 @@ machine="${OFFICIUM_MACHINE:-${COMPUTERNAME:-$(hostname 2>/dev/null)}}"
 machine="${machine//[\"\\]/}"
 [ -n "$machine" ] || exit 0
 api="${OFFICIUM_API_URL:-}"
-[ -n "$api" ] || api='{{OFFICIUM_API}}'
-case "$api" in '{{'*) api='https://javadaba.com/api' ;; esac   # installed without the param
+_h="${HARNESS_DIR:-}"
+[ -n "$_h" ] || _h="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.harness"
+if [ -z "$api" ]; then   # apiUrl in <harness>/config/backlog.json, else production
+  _re='"apiUrl"[[:space:]]*:[[:space:]]*"(https?://[^"[:space:]]+)"'
+  [ -r "$_h/config/backlog.json" ] && [[ $(tr -d '\r\n' <"$_h/config/backlog.json") =~ $_re ]] && api="${BASH_REMATCH[1]}"
+fi
+case "$api" in "" | *\\* | *\"* | *\'*) api='https://javadaba.com/api' ;; esac
 url="${api%/}/officium/v1/heartbeat"
 interval="${OFFICIUM_HEARTBEAT_INTERVAL:-10}"
 
@@ -114,6 +177,47 @@ runs_on() {
   done <<<"$found"
   [ -z "$model" ] || printf ',"model":"%s"' "$model"
   [ -z "$effort" ] || printf ',"effort":"%s"' "${effort:0:20}"
+}
+
+# harness_json: the revision of the harness this session runs under (JAVA-2193): the lock's top-level
+# `"snapshot"` hex, which sits in its first lines. No lock, or no hex there, omits the field.
+harness_json() {
+  [ -r "$_h/harness.lock.json" ] || return 0
+  local head
+  head=$(head -n 8 "$_h/harness.lock.json" 2>/dev/null | tr -d '\r\n')
+  [[ $head =~ \"snapshot\"[[:space:]]*:[[:space:]]*\"([0-9a-fA-F]{1,128})\" ]] && printf ',"harness":"%s"' "${BASH_REMATCH[1]}"
+}
+
+# card://JAVA-2652: retain the leased unit on every beat. The server selects the eligible child;
+# its response replaces stale/completed child references, including on a resumed session's first tool.
+cards_json() {
+  local line list=""
+  if [ -e "$cards" ]; then
+    while IFS= read -r line; do
+      [ -z "$line" ] || list="$list${list:+,}\"$line\""
+    done <"$cards" 2>/dev/null
+  elif [ -z "$pick" ]; then
+    return 0
+  fi
+  if [ -z "$list" ] && [ -n "$pick" ]; then
+    printf ',"cards":["%s"],"start":"%s"' "$pick" "$pick"
+    return 0
+  fi
+  printf ',"cards":[%s]' "$list"
+  [ -z "$pick" ] || printf ',"start":"%s"' "$pick"
+}
+
+# capabilities_json: the capability ids this machine reported ready (JAVA-1839), one per line in
+# <state>/capabilities.ready, which skills/backlog capability-readiness.mjs writes. No file omits the
+# field; the server keeps whatever it last heard.
+capabilities_json() {
+  [ -r "$state/capabilities.ready" ] || return 0
+  local line list=""
+  while IFS= read -r line; do
+    line="${line//[^A-Za-z0-9._-]/}"
+    [ -z "$line" ] || list="$list${list:+,}\"$line\""
+  done <"$state/capabilities.ready" 2>/dev/null
+  printf ',"capabilities":[%s]' "$list"
 }
 
 # gone <pid>: true only when the client process is positively gone. Under msys/cygwin CLAUDE_PID is a
@@ -137,10 +241,42 @@ gone() {
 # way a config file quotes (a backslash and a double quote escaped), so neither is in its argv.
 send() {
   local body
-  body="$(printf '{"machine":"%s","text":"%s"%s}' "$machine" "$1" "$(runs_on)")"
+  body="$(printf '{"machine":"%s","text":"%s"%s%s%s%s}' "$machine" "$1" "$(runs_on)" "$(harness_json)" "$(capabilities_json)" "$(cards_json)")"
   body="${body//\\/\\\\}"
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\ndata-binary = "%s"\n' \
-    "$token" "${body//\"/\\\"}" | curl -s -o /dev/null --max-time 2 -X POST --config - "$url"
+    "$token" "${body//\"/\\\"}" | curl -s -o "$state/${session:-none}.answer" --max-time 2 -X POST --config - "$url"
+  local answer
+  answer="$(cat "$state/${session:-none}.answer" 2>/dev/null)"
+  resolved_cards "$answer"
+  stop_order "$answer"
+}
+
+# Only loop activity is authoritative here; an ordinary session keeps its explicitly lit cards.
+resolved_cards() {
+  [ -n "$pick" ] || return 0
+  local re='"cards"[[:space:]]*:[[:space:]]*\[([^]]*)\]' rest key_re='"([A-Za-z0-9-]+)"'
+  [[ $1 =~ $re ]] || return 0
+  rest="${BASH_REMATCH[1]}"
+  : >"$cards.answer.$$"
+  while [[ $rest =~ $key_re ]]; do
+    printf '%s\n' "${BASH_REMATCH[1]}" >>"$cards.answer.$$"
+    rest="${rest#*\"${BASH_REMATCH[1]}\"}"
+  done
+  mv "$cards.answer.$$" "$cards"
+}
+
+# stop_order <answer>: the first of the beat's `orders` into this session's order file, or no file when
+# the answer carries none (a raised cap, a project with the caps off). A failed beat answers nothing and
+# leaves the file as it was.
+stop_order() {
+  local re='"orders":\[\{"card":"([A-Za-z0-9-]+)","command":"stop","reason":"spend-cap","spent":([0-9.eE+-]+),"cap":([0-9.eE+-]+),"unit":"([a-z-]+)"'
+  # `"report":true` (a cap is in force for a lit card): officium-usage-midrun may report this session.
+  if [[ $1 == *'"report":true'* ]]; then : >"$state/${session:-none}.report"; elif [[ $1 == *'"cards"'* ]]; then rm -f "$state/${session:-none}.report"; fi
+  if [[ $1 =~ $re ]]; then
+    printf '%s %s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" >"$order"
+  elif [[ $1 == *'"cards"'* ]]; then
+    rm -f "$order"
+  fi
 }
 
 # One beat per interval per session: the first hook to create this slot's file sends, every other

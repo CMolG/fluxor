@@ -1,0 +1,9 @@
+{
+  "gate": "report",
+  "caps": { "trialUsd": 15, "smokeUsd": 150, "runUsd": 800, "weekUsd": 1000, "calibrationUsd": 60 },
+  "goldenSet": ".harness/golden/index.json",
+  "calibration": "2026-11-14",
+  "judge": { "panel": [{ "model": "claude-sonnet-5-5", "effort": "high" }], "timeoutMs": 180000 },
+  "houseGates": [".githooks/pre-commit"],
+  "runStore": "~/proving-ground/runs"
+}

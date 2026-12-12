@@ -2,7 +2,7 @@
   "$schema": "../../schemas/skill.schema.json",
   "id": "ui-fluidity-verification",
   "kind": "skill",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "packaging": "traditional",
   "description": "Verifies that a UI is fluid, not just functional: frame, interaction and layout-shift invariants, algorithmic layout checks across derived widths and font scales, honest limits of headless emulation, and gates that tell regressions from noise.",
   "tags": [

@@ -11,8 +11,9 @@
 //
 // Machine: --machine, else AUTOLOOP_MACHINE, else OFFICIUM_MACHINE. Token: OFFICIUM_HEARTBEAT_TOKEN,
 // else the file OFFICIUM_HEARTBEAT_TOKEN_FILE (default ~/.config/officium/heartbeat-token). API:
-// OFFICIUM_API_URL, else https://javadaba.com/api. Project id and boardUrl: the backlog config,
+// OFFICIUM_API_URL, else `apiUrl` in the backlog config, else https://javadaba.com/api. Project id and boardUrl: the backlog config,
 // `.harness/config/backlog.json` (or OFFICIUM_BACKLOG_CONFIG).
+import { isMainModule } from './cli-entry.mjs';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -41,6 +42,12 @@ export const readConfig = (env) => {
   }
 };
 
+/** The server's base: OFFICIUM_API_URL, else `apiUrl` in the backlog config, else production. Only http(s) with no quote, backslash or whitespace counts: the file is data. */
+export const officiumApi = (env, config = readConfig(env)) => {
+  const ok = (v) => (typeof v === 'string' && /^https?:\/\/[^\s'"\\]+$/.test(v) ? v : null);
+  return (ok(env.OFFICIUM_API_URL) ?? ok(config?.apiUrl) ?? 'https://javadaba.com/api').replace(/\/+$/, '');
+};
+
 /** The browser URL: the board's origin plus the path the server gave, http(s) only. */
 export function browserUrl(boardUrl, openPath) {
   if (typeof openPath !== 'string' || !openPath.startsWith('/')) return null;
@@ -65,7 +72,7 @@ export async function summon({ env = process.env, argv = [], fetchImpl = fetch }
   const config = readConfig(env);
   const projectId = config?.project?.id;
   if (!UUID.test(projectId ?? '')) return { ok: false, ...line(0, null, 'no project id in the backlog config') };
-  const api = (env.OFFICIUM_API_URL || 'https://javadaba.com/api').replace(/\/+$/, '');
+  const api = officiumApi(env, config);
   let res;
   try {
     res = await fetchImpl(`${api}/officium/v1/projects/${projectId}/summons`, {
@@ -87,12 +94,12 @@ export async function summon({ env = process.env, argv = [], fetchImpl = fetch }
     return { ok: false, ...line(0, null, 'the server answered no JSON') };
   }
   const items = Array.isArray(body?.summons?.items) ? body.summons.items.length : 0;
-  const state = ['closed', 'none', 'delivered', 'open', 'unchanged'].includes(body?.state) ? body.state : 'unknown';
+  const state = ['closed', 'none', 'no_autoloop', 'delivered', 'open', 'unchanged'].includes(body?.state) ? body.state : 'unknown';
   const open = state === 'open' ? browserUrl(config?.boardUrl ?? '', body?.openPath) : null;
   return { ok: true, ...line(items, open, `${state}: ${items} pending`) };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta)) {
   const { ok, pending, open, summary } = await summon({ argv: process.argv.slice(2) });
   console.log(JSON.stringify(line(pending, open, summary)));
   process.exitCode = ok ? 0 : 1;

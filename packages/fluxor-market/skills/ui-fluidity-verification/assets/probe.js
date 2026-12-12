@@ -195,9 +195,58 @@
     return fails;
   }
 
+  /** Whether scrolling can bring `rect` fully clear of a covering layer. `room.up` is how far its scroll
+   * container can still move the content up (rect.top decreases), `room.down` how far it can move it
+   * down. The control must end up outside `cover` and still inside `view`. */
+  function clearableByScroll(rect, cover, view, room) {
+    if (rect.right <= cover.left + EPS || rect.left >= cover.right - EPS) return true;
+    const moveUp = Math.max(0, rect.bottom - cover.top);     // shift up until the bottom clears the cover's top
+    const moveDown = Math.max(0, cover.bottom - rect.top);   // shift down until the top clears the cover's bottom
+    const up = moveUp <= room.up + EPS && rect.top - moveUp >= view.top - EPS;
+    const down = moveDown <= room.down + EPS && rect.bottom + moveDown <= view.bottom + EPS;
+    return up || down;
+  }
+
+  /** A layer that spans the whole viewport is a scrim or modal blocker: the page behind it is inert on purpose. */
+  function coversViewport(rect, view) {
+    return rect.left <= view.left + EPS && rect.top <= view.top + EPS
+      && rect.right >= view.right - EPS && rect.bottom >= view.bottom - EPS;
+  }
+
+  /** Whether `rect` sticks out of its scroller's visible box: it is shown by scrolling that scroller. */
+  function outsideClip(rect, clip) {
+    return rect.left < clip.left - EPS || rect.top < clip.top - EPS
+      || rect.right > clip.right + EPS || rect.bottom > clip.bottom + EPS;
+  }
+
+  /** What of a text rect is shown once every inner scroller between it and the clipper has clipped it:
+   * what sticks out of a scroller is reached by scrolling it. Null when nothing of it is shown. */
+  function clipToScrollers(rect, clips) {
+    let r = rect;
+    for (const c of clips) {
+      r = r && intersection(r, c);
+      if (!r) return null;
+    }
+    return r;
+  }
+
+  /** Whether any layer stacked above a control (their rects, from the hit stack) spans the viewport:
+   * a modal blocker makes the page behind it inert on purpose, even when the topmost hit is a smaller card. */
+  function modalAbove(layerRects, view) {
+    return layerRects.some((r) => coversViewport(r, view));
+  }
+
+  /** Whether the clipper reaches the text. A fixed box is placed against the viewport, so the clipper neither
+   * cuts nor hides it, unless an ancestor above it (the clipper included) is its containing block (transform,
+   * filter, perspective, contain, will-change): then the clipper does cut it. `chain` runs text-to-clipper,
+   * one `{ position, containing }` per element. */
+  function clipperReaches(chain) {
+    return !chain.some((a, i) => a.position === 'fixed' && !chain.slice(i + 1).some((b) => b.containing));
+  }
+
   const geometry = {
     EPS, quantile, classifyProperty, excess, intersection, overlaps, snap, seam, frameStats,
-    targetSpacingFailures,
+    targetSpacingFailures, clearableByScroll, coversViewport, outsideClip, clipToScrollers, modalAbove, clipperReaches,
   };
 
   const api = { version: VERSION, geometry };
@@ -383,6 +432,60 @@
       hit = inner;
     }
     return hit;
+  }
+
+  /** Whether `cs` makes its element the containing block of fixed descendants. */
+  function establishesFixedContainer(cs) {
+    return cs.transform !== 'none' || cs.perspective !== 'none' || (cs.filter && cs.filter !== 'none')
+      || /paint|layout|strict|content/.test(cs.contain || '') || /transform|filter|perspective/.test(cs.willChange || '');
+  }
+
+  /** The visible box of `p` when it is a scroller with content to scroll to, else null. */
+  function scrollerClipBox(p) {
+    const cs = getComputedStyle(p);
+    const scrollsX = scrolls(cs.overflowX) && p.scrollWidth > p.clientWidth + 1;
+    const scrollsY = scrolls(cs.overflowY) && p.scrollHeight > p.clientHeight + 1;
+    if (!scrollsX && !scrollsY) return null;
+    const b = p.getBoundingClientRect();
+    return { left: b.left + p.clientLeft, top: b.top + p.clientTop,
+      right: b.left + p.clientLeft + p.clientWidth, bottom: b.top + p.clientTop + p.clientHeight };
+  }
+
+  /** A control is not occluded when scrolling brings it clear: it sticks out of a scroller that can move
+   * (a tab strip, a list), or a fixed or stuck layer covers it only at the current scroll position. */
+  function scrollsClearOfLayer(n, hit) {
+    for (let p = n.el.parentElement; p; p = p.parentElement) {
+      const clip = scrollerClipBox(p);
+      if (clip && outsideClip(n.rect, clip)) return true;
+    }
+    const view0 = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const above = [];
+    for (const l of document.elementsFromPoint(n.rect.left + n.rect.width / 2, n.rect.top + n.rect.height / 2)) {
+      if (l === n.el || n.el.contains(l) || l.contains(n.el)) break;
+      if (getComputedStyle(l).position === 'fixed') {
+        const lr = l.getBoundingClientRect();
+        above.push({ left: lr.left, top: lr.top, right: lr.right, bottom: lr.bottom });
+      }
+    }
+    if (modalAbove(above, view0)) return true;
+    let layer = null;
+    for (let p = hit; p && p !== document.documentElement && !layer; p = p.parentElement) {
+      const pos = getComputedStyle(p).position;
+      if (pos === 'fixed' || pos === 'sticky') layer = p;
+    }
+    if (!layer || layer.contains(n.el) || n.el.contains(layer)) return false;
+    const room = { up: 0, down: 0 };
+    for (let p = n.el.parentElement; p; p = p.parentElement) {
+      const isRoot = p === document.documentElement || p === document.body;
+      const el = isRoot ? document.scrollingElement : p;
+      if (!el || !(isRoot || scrolls(getComputedStyle(p).overflowY))) continue;
+      room.up += Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
+      room.down += Math.max(0, el.scrollTop);
+    }
+    const r = layer.getBoundingClientRect();
+    const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const cover = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    return coversViewport(cover, view) || clearableByScroll(n.rect, cover, view, room);
   }
 
   const INTERACTIVE = 'a[href], button, input:not([type="hidden"]), select, textarea, summary, '
@@ -683,20 +786,32 @@
       if (intentional) continue;
       const pb = paddingBox(el, n.rect, n.cs);
       const tw = document.createTreeWalker(el, 4);
-      let cut = null;
+      let cut = null; let cutText = '';
       for (let t = tw.nextNode(), seen = 0; t && seen < 300 && !cut; t = tw.nextNode(), seen++) {
         if (!t.textContent.trim()) continue;
         const range = document.createRange();
         range.selectNodeContents(t);
-        for (const r of range.getClientRects()) {
+        const clips = [];
+        const chain = [];
+        for (let p = t.parentElement; p && p !== el; p = p.parentElement) {
+          const c = scrollerClipBox(p);
+          if (c) clips.push(c);
+          const pcs = getComputedStyle(p);
+          chain.push({ position: pcs.position, containing: establishesFixedContainer(pcs) });
+        }
+        chain.push({ position: cs.position, containing: establishesFixedContainer(cs) });
+        if (!clipperReaches(chain)) continue;
+        for (const raw of range.getClientRects()) {
+          const r = clipToScrollers(raw, clips);
+          if (!r) continue;
           const ex = excess(r, pb);
-          if ((cx && (ex.left || ex.right)) || (cy && (ex.top || ex.bottom))) { cut = ex; break; }
+          if ((cx && (ex.left || ex.right)) || (cy && (ex.top || ex.bottom))) { cut = ex; cutText = t.textContent.trim().slice(0, 40); break; }
         }
       }
       if (cut) {
         report('clipped-text', 'error', el,
           'Text is cut off by overflow hidden/clip with no ellipsis or line clamp: content silently lost.',
-          { clippedPx: { left: round(cut.left), top: round(cut.top), right: round(cut.right), bottom: round(cut.bottom) } });
+          { sample: cutText, clippedPx: { left: round(cut.left), top: round(cut.top), right: round(cut.right), bottom: round(cut.bottom) } });
       }
     }
 
@@ -845,7 +960,7 @@
       const hit = deepElementFromPoint(x, y);
       const labels = n.el.labels ? Array.from(n.el.labels) : [];
       const ok = hit && (composedContains(n.el, hit) || labels.some((l) => composedContains(l, hit)));
-      if (!ok) {
+      if (!ok && !scrollsClearOfLayer(n, hit)) {
         report('occluded-target', 'error', n.el,
           `A tap at its center lands on ${hit ? describe(hit) : 'nothing'}: the control cannot be hit there.`,
           { point: { x: round(x), y: round(y) }, hit: hit ? describe(hit) : null });

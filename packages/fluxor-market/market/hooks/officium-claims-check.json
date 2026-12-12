@@ -1,0 +1,23 @@
+{
+  "$schema": "../../schemas/hook.schema.json",
+  "id": "officium-claims-check",
+  "kind": "hook",
+  "version": "1.0.4",
+  "description": "Checks passing loop reports at submission and again when moving to Review against current receipts or suite proofs. Names commands that still need evidence.",
+  "tags": [
+    "officium",
+    "backlog",
+    "agents"
+  ],
+  "event": "preTool",
+  "tools": [
+    "any"
+  ],
+  "timeoutMs": 30000,
+  "requires": {
+    "atoms": [
+      "backlog"
+    ]
+  },
+  "sends": null
+}

@@ -4,14 +4,17 @@
 // straight back to the next session. It asks `GET /officium/v1/projects/<id>/autoloop/unit?card=<KEY>` with the
 // account's heartbeat token and prints ONE JSON line, whatever happens:
 //
-//   {"open": true | false | null, "key": "<KEY>", "reason": "<why>"}
+//   {"open": true | false | null, "key": "<KEY>", "phase": "<phase>", "reason": "<why>"}
+//
+// `phase` is the phase the held unit is worked in (its sweep's, for an epic): the autoloop asks it to divert a slot
+// whose held card is tracker-only work while another slot's heavy run holds the machine.
 //
 // The first held card whose unit is open answers; none open answers `open: false`. A failure prints `open: null` and
 // exits 1 with the reason on stderr: the autoloop then lets `done` through, since a gate that cannot answer must never
 // trap a session. The token never reaches argv or the output; token, API and project id are read as
 // officium-summons.mjs reads them.
-import { fileURLToPath } from 'node:url';
-import { readConfig, readToken, UUID } from './officium-summons.mjs';
+import { isMainModule } from './cli-entry.mjs';
+import { officiumApi, readConfig, readToken, UUID } from './officium-summons.mjs';
 
 const fail = (reason) => ({ ok: false, open: null, reason });
 
@@ -23,7 +26,8 @@ export async function doneCheck({ env = process.env, fetchImpl = fetch } = {}) {
   if (!token) return fail("no heartbeat token on this machine (run the backlog's heartbeat.setup once)");
   const projectId = readConfig(env)?.project?.id;
   if (!UUID.test(projectId ?? '')) return fail('no project id in the backlog config');
-  const api = (env.OFFICIUM_API_URL || 'https://javadaba.com/api').replace(/\/+$/, '');
+  const api = officiumApi(env);
+  let phase = null;
   for (const key of keys) {
     let res;
     try {
@@ -44,14 +48,15 @@ export async function doneCheck({ env = process.env, fetchImpl = fetch } = {}) {
       return fail('the server answered no JSON');
     }
     if (typeof body?.open !== 'boolean') return fail('the server answered no verdict');
-    if (body.open) return { ok: true, open: true, key: body.key ?? key, reason: body.reason ?? null };
+    phase ??= typeof body.phase === 'string' ? body.phase : null;
+    if (body.open) return { ok: true, open: true, key: body.key ?? key, ...(typeof body.phase === 'string' ? { phase: body.phase } : {}), reason: body.reason ?? null };
   }
-  return { ok: true, open: false, key: keys[0], reason: 'no held unit has work left for this session' };
+  return { ok: true, open: false, key: keys[0], ...(phase ? { phase } : {}), reason: 'no held unit has work left for this session' };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { ok, open, key, reason } = await doneCheck();
-  console.log(JSON.stringify({ open, ...(key ? { key } : {}), ...(reason ? { reason } : {}) }));
+if (isMainModule(import.meta)) {
+  const { ok, open, key, phase, reason } = await doneCheck();
+  console.log(JSON.stringify({ open, ...(key ? { key } : {}), ...(phase ? { phase } : {}), ...(reason ? { reason } : {}) }));
   if (!ok) {
     console.error(reason);
     process.exitCode = 1;

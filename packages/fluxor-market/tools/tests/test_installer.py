@@ -12,6 +12,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 import sys
 
@@ -26,6 +27,7 @@ ROLE = "backend-engineer"
 class Install(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.harness = self.tmp / ".harness"
         self.harness.mkdir()
         self.select({"skills": [SKILL], "roles": [ROLE], "mods": [], "steps": [], "flows": []})
@@ -53,6 +55,40 @@ class Install(unittest.TestCase):
         self.assertEqual([c["name"] for c in inventory["roles"]], [ROLE])
         self.assertIn(f"skills/{SKILL}/SKILL.md", json.loads((self.harness / "harness.lock.json").read_text())["files"])
         self.assertEqual(self.run_tool("--check")[0], 0)
+
+    def test_installed_tech_lead_shows_a_testable_plan_example(self):
+        # card://JAVA-2847: a template link alone leaves the mounted role without an example.
+        self.select({"skills": ["backlog"], "roles": ["tech-lead"], "mods": [], "steps": [], "flows": []})
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        role = (self.harness / "market/roles/tech-lead.md").read_text()
+        examples = role.split("```")[1::2]
+        self.assertTrue(examples, "the installed role must show a worked example")
+        example = examples[0]
+        for label in ("Base:", "Role:", "Contract:", "Conditions:", "Error modes:", "Test specs:", "Acceptance:"):
+            self.assertIn(label, example)
+        self.assertRegex(example, r"(?m)^1\. .+check: `[^`]+`")
+        self.assertRegex(example, r"(?m)^- .+\?$")
+        self.assertIn("States:", role)
+        self.assertIn("Viewports:", role)
+        self.assertLessEqual(len(role.split()), marketplace.BOARD_MAX_WORDS)
+
+    def test_installed_backlog_keeps_the_review_environment_exception(self):
+        self.select({"skills": ["backlog"], "roles": [], "mods": [], "steps": [], "flows": []})
+        code, out = self.run_tool()
+        self.assertEqual(code, 0, out)
+        backlog = self.harness / "skills" / "backlog"
+        skill = (backlog / "SKILL.md").read_text()
+        review = next(line for line in skill.splitlines() if line.startswith("| **Review** |"))
+        general = skill.split("- **A review creates no cards.**", 1)[1].split("\n- **", 1)[0]
+        for rule in (review, general):
+            self.assertIn("environment exception", rule)
+            self.assertIn("section 5", rule)
+        protocol = (backlog / "references" / "review-protocol.md").read_text()
+        self.assertIn("one environment wall", protocol)
+        self.assertIn("without a verdict", protocol)
+        adapter = (backlog / "references" / "adapter-officium.md").read_text()
+        self.assertIn("environment exception", adapter)
 
     def test_a_hand_edit_fails_the_check_and_is_not_overwritten_without_force(self):
         self.run_tool()
@@ -242,6 +278,24 @@ class Install(unittest.TestCase):
         code, out = self.run_tool("--check")
         self.assertEqual(code, 1)
         self.assertIn("unknown key 'skils'", out)
+
+
+class ProjectHarnessFolder(unittest.TestCase):
+    """card://JAVA-2194: with no --harness the install goes where the project's pointer says."""
+
+    def test_the_pointer_picks_the_folder_and_the_lock_sits_in_the_local_folder(self):
+        import fluxor_sync
+        from installer import harness_dir, lock_path
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(lambda: fluxor_sync._layout.__setitem__(slice(None), [fluxor_sync.DEFAULT_DIR] * 2))
+        (tmp / ".fluxor.local.json").write_text(json.dumps({"harnessDir": "harness", "localDir": "harness.local"}))
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(tmp)}):
+            os.environ.pop("HARNESS_DIR", None)
+            os.environ.pop("FLUXOR_HARNESS_DIR", None)
+            harness = harness_dir(None)
+        self.assertEqual(harness, tmp.resolve() / "harness")
+        self.assertEqual(lock_path(harness), tmp.resolve() / "harness.local" / "harness.lock.json")
 
 
 if __name__ == "__main__":

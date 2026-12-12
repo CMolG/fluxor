@@ -17,7 +17,7 @@ final class HarnessItemRows {
 
     static final String COLUMNS = "key, version, kind, title, description, body, spec, provenance, "
             + "market_version, content_hash, owner_account_id, visibility, harness_project_id, "
-            + "organization_account_id, retired_at";
+            + "organization_account_id, retired_at, forked_from";
 
     private HarnessItemRows() {
     }
@@ -32,6 +32,8 @@ final class HarnessItemRows {
                         rs.getObject("harness_project_id", UUID.class),
                         rs.getObject("organization_account_id", UUID.class),
                         retired == null ? null : retired.toInstant());
+        String forkedFrom = rs.getString("forked_from");
+        Map<String, Object> origin = forkedFrom == null ? null : json.apply(forkedFrom);
         return new HarnessItem(
                 rs.getString("key"),
                 rs.getInt("version"),
@@ -43,6 +45,10 @@ final class HarnessItemRows {
                 rs.getString("provenance"),
                 rs.getString("market_version"),
                 rs.getString("content_hash"),
-                ownership);
+                ownership,
+                origin == null
+                        ? null
+                        : new HarnessItem.ForkOrigin((String) origin.get("key"),
+                                ((Number) origin.get("version")).intValue()));
     }
 }

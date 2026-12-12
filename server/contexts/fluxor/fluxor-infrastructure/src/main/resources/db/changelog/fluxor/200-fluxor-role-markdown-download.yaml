@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: 200-fluxor-role-markdown-download
+      author: javadaba
+      context: default
+      comment: JAVA-2282. Counts served role files separately from historical catalog clicks.
+      changes:
+        - sql:
+            sql: |
+              create table fluxor_role_markdown_download (
+                role_id text primary key check (role_id ~ '^[a-z0-9][a-z0-9-]{0,79}$'),
+                downloads bigint not null check (downloads >= 0)
+              );

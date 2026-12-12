@@ -73,6 +73,7 @@ class PackFixture(unittest.TestCase):
 
     def setUp(self):
         self.project = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.project, True)
         self.write_pack(BACKEND_PACK, "ceet-backend-engineer", ["agents/code-reviewer.md", "skills/migrations.md"])
         self.write_pack(SRE_PACK, "ceet-devops-sre", ["rules/alerting.md"])
 

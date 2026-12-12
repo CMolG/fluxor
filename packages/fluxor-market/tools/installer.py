@@ -69,7 +69,18 @@ def harness_dir(arg: str | None) -> Path:
                                   check=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError):
             root = os.getcwd()
-    return Path(root).resolve() / ".harness"
+    root = Path(root).resolve()
+    fluxor_sync.use_layout(root)  # card://JAVA-2194: the project's own harness folder, else `.harness`
+    return root / fluxor_sync._layout[0]
+
+
+def lock_path(harness: Path) -> Path:
+    """The lock sits in the folder of Fluxor's own state, which is the harness folder unless the
+    project keeps that state apart (`localDir`)."""
+    home, state = fluxor_sync._layout
+    if home != state and harness.as_posix().endswith("/" + home):
+        return Path(harness.as_posix()[:-len(home)]) / state / LOCK
+    return harness / LOCK
 
 
 def read_selection(harness: Path) -> dict:
@@ -266,7 +277,7 @@ def local_cards_without_file(harness: Path, selection: dict) -> list[str]:
 
 
 def read_lock(harness: Path) -> dict:
-    return fluxor_sync.read_lock(harness / LOCK)
+    return fluxor_sync.read_lock(lock_path(harness))
 
 
 def lock_document(files: dict[str, dict], locked_atoms: dict[str, dict], mp) -> dict:
@@ -297,7 +308,7 @@ def check(mp, harness: Path) -> int:
     lock = read_lock(harness)
     failures = [f"error: {p}" for p in problems]
     if not lock:
-        failures.append(f"error: {harness / LOCK} is missing: run `marketplace.py install`")
+        failures.append(f"error: {lock_path(harness)} is missing: run `marketplace.py install`")
     else:
         for rel, reason in edited_by_hand(mp, harness, lock):
             failures.append(f"error: {rel}: edited by hand ({reason}); {source_hint(rel, lock['files'][rel])}. "
@@ -369,7 +380,7 @@ def install(mp, harness: Path, force: bool = False) -> int:
             while parent != harness and parent.is_dir() and not any(parent.iterdir()):
                 parent.rmdir()
                 parent = parent.parent
-    mp.write_lf(harness / LOCK, mp.dump_json(lock_document(files, locked_atoms, mp)))
+    mp.write_lf(lock_path(harness), mp.dump_json(lock_document(files, locked_atoms, mp)))
     print(f"installed {len(locked_atoms)} atoms into {harness}: {written} file(s) written, {removed} removed")
     for rel in unmanaged(harness, files, selection, mp):
         print(f"warning: {rel}: unmanaged file in a managed folder (left in place; declare it local or remove it)")

@@ -41,6 +41,30 @@ def lens_table_roles() -> list[str]:
 
 
 class ReviewProtocol(unittest.TestCase):
+    # card://JAVA-2846: a wrong section link and blanket wall bans hid the environment exception.
+    def test_the_review_row_links_to_the_one_pass_section(self):
+        row = next(line for line in SKILL_MD.splitlines() if line.startswith("| **Review** |"))
+        section = re.search(r"review-protocol\.md` section (\d+)", row).group(1)
+        self.assertIn(f"## {section}. One pass finds everything", PROTOCOL)
+
+    def test_both_general_wall_rules_defer_to_the_environment_exception(self):
+        row = next(line for line in SKILL_MD.splitlines() if line.startswith("| **Review** |"))
+        general = SKILL_MD.split("- **A review creates no cards.**", 1)[1].split("\n- **", 1)[0]
+        for rule in (row, general):
+            with self.subTest(rule=rule):
+                self.assertIn("environment exception", rule)
+                self.assertIn("section 5", rule)
+        self.assertNotIn("walls included", row)
+        self.assertNotIn("not a wall", general)
+
+    def test_environment_walls_are_reused_and_refusal_never_becomes_a_verdict(self):
+        environment = PROTOCOL.split("**Rendered app.**", 1)[1].split("**A send-back", 1)[0]
+        self.assertIn("Reuse an open wall", environment)
+        self.assertIn("one environment wall", environment)
+        self.assertIn("If the tracker refuses", environment)
+        self.assertIn("without a verdict", environment)
+        self.assertIn("environment exception", ADAPTER)
+
     def test_the_evidence_comes_before_the_authors_claims(self):
         evidence = PROTOCOL.index("Evidence pass")
         claims = PROTOCOL.index("Then read the author's comments")

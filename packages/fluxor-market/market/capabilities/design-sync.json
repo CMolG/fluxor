@@ -1,0 +1,52 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "design-sync",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Keeps a design project in step with the code with /design-sync, which the user starts.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli",
+      "minVersion": "2.1.265"
+    }
+  ],
+  "roles": [
+    "ux-ui-designer",
+    "design-engineer"
+  ],
+  "toolTier": "comment",
+  "useWhen": "The design route needs the design system synced from a package such as packages/ui.",
+  "avoidWhen": "The design system has not changed since the last sync.",
+  "approaches": [
+    {
+      "id": "sync",
+      "invoke": "/design-sync",
+      "inputs": [
+        "the package that holds the design system"
+      ],
+      "evidence": [
+        "the sync's final report"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "step": "Type /design-sync on the package. The agent cannot start it for the user.",
+      "person": true
+    }
+  ],
+  "readiness": {
+    "check": "/design-sync",
+    "expect": "the sync reports the package it read"
+  },
+  "costClass": "session"
+}

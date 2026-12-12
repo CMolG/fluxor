@@ -14,6 +14,7 @@ re='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
 session="${BASH_REMATCH[1]}"
 marker="${XDG_RUNTIME_DIR:-$HOME/.cache}/officium/attention/$session.blocked"
 [ -f "$marker" ] || exit 0
+case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "${marker%/*}" ] || exit 0 ;; esac
 rm -f "$marker"
 
 token="${OFFICIUM_HEARTBEAT_TOKEN:-}"
@@ -23,8 +24,13 @@ token="${token//[[:space:]]/}"
 [ -n "$token" ] || exit 0
 
 api="${OFFICIUM_API_URL:-}"
-[ -n "$api" ] || api='{{OFFICIUM_API}}'
-case "$api" in '{{'*) api='https://javadaba.com/api' ;; esac   # installed without the param
+if [ -z "$api" ]; then   # apiUrl in <harness>/config/backlog.json, else production
+  _h="${HARNESS_DIR:-}"
+  [ -n "$_h" ] || _h="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.harness"
+  _re='"apiUrl"[[:space:]]*:[[:space:]]*"(https?://[^"[:space:]]+)"'
+  [ -r "$_h/config/backlog.json" ] && [[ $(tr -d '\r\n' <"$_h/config/backlog.json") =~ $_re ]] && api="${BASH_REMATCH[1]}"
+fi
+case "$api" in "" | *\\* | *\"* | *\'*) api='https://javadaba.com/api' ;; esac
 {
   printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\ndata-binary = "{\\"blocked\\":false}"\n' \
     "$token" \

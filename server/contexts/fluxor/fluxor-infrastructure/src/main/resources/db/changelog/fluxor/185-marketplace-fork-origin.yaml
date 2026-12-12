@@ -1,0 +1,22 @@
+databaseChangeLog:
+  - changeSet:
+      id: 185-marketplace-fork-origin
+      author: javadaba
+      context: default
+      comment: JAVA-2283 records the first origin of private copies and carries forward existing forks.
+      changes:
+        - sql:
+            sql: |
+              alter table fluxor_harness_item add column forked_from jsonb;
+
+              update fluxor_harness_item
+                 set forked_from = jsonb_build_object(
+                   'key', split_part(provenance, ' ', 3),
+                   'version', substring(split_part(provenance, ' ', 4) from 2)::integer
+                 )
+               where owner_account_id is not null
+                 and provenance ~ '^forked from [a-z0-9][a-z0-9.-]* v[0-9]{1,9}$';
+
+              create index idx_fluxor_harness_fork_origin
+                on fluxor_harness_item ((forked_from ->> 'key'))
+                where version = 1 and forked_from is not null;

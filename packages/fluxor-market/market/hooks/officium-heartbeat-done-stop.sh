@@ -27,6 +27,7 @@ running() {
 
 for ticker in "${XDG_RUNTIME_DIR:-$HOME/.cache}/officium/heartbeat/$session".*.tick; do
   [ -f "$ticker" ] || continue
+  case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "${ticker%/*}" ] || exit 0 ;; esac
   pid="" task=""
   { read -r pid; read -r task; } <"$ticker"
   [[ $task =~ ^[A-Za-z0-9_-]{1,128}$ ]] || continue   # a foreground call's ticker: its postTool stops it

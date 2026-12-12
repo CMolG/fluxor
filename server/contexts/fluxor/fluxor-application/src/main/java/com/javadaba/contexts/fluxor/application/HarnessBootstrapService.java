@@ -39,19 +39,34 @@ public class HarnessBootstrapService {
      *     the writer's server
      */
     public Bootstrap bootstrap(UUID accountId, UUID projectId, String apiBase) {
+        return bootstrap(accountId, projectId, apiBase, null);
+    }
+
+    /**
+     * Where the writer is fetched BEFORE the project's harness folder is known (card://JAVA-2194): a
+     * place of its own, so no {@code .harness/} appears in a project that chose another folder. The
+     * pull then puts the writer in the project's own state folder.
+     */
+    static final String BOOTSTRAP_WRITER = ".config/fluxor/bin/fluxor-sync.py";
+
+    /** As above, the code ending with the MCP client's authorization {@code signInFamily} (JAVA-1513). */
+    public Bootstrap bootstrap(UUID accountId, UUID projectId, String apiBase, UUID signInFamily) {
         HarnessProject project = harness.project(accountId, projectId).project();
-        HarnessEnrollmentService.Minted code = enrollments.mint(accountId);
+        HarnessEnrollmentService.Minted code = enrollments.mint(accountId, signInFamily);
         String url = apiBase + HarnessWriter.ROUTE;
         String download = "python3 -c \"import hashlib,pathlib,urllib.request as u;d=u.urlopen(u.Request('" + url
                 + "',headers={'User-Agent':'fluxor-sync/1'})).read();assert hashlib.sha256(d).hexdigest()=='"
                 + writer.sha256()
-                + "','fluxor-sync.py does not match its sha256: not installed';p=pathlib.Path('"
-                + HarnessSnapshotService.WRITER + "');p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(d)\"";
+                + "','fluxor-sync.py does not match its sha256: not installed';p=pathlib.Path.home()/'"
+                + BOOTSTRAP_WRITER
+                + "';p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(d)\"";
         // `--enroll=<code>`: a base64url code starts with `-` one time in 64, and argparse reads a
         // separate `-...` argument as an option.
         // card://JAVA-2010 (ADR 0038): a harness set up from here is this machine's, kept out of git.
-        String init = "python3 " + HarnessSnapshotService.WRITER + " init --enroll=" + code.code() + " --project="
-                + project.id() + " --server=" + apiBase + " --storage=local";
+        String init = "python3 -c \"import pathlib,runpy,sys;sys.argv=['fluxor-sync.py','init','--enroll=" + code.code()
+                + "','--project=" + project.id() + "','--server=" + apiBase
+                + "','--storage=local'];runpy.run_path(str(pathlib.Path.home()/'" + BOOTSTRAP_WRITER
+                + "'),run_name='__main__')\"";
         return new Bootstrap(project.id(), project.name(), code.expiresAt(), new Writer(url, writer.sha256()),
                 List.of(download, init));
     }
@@ -67,6 +82,12 @@ public class HarnessBootstrapService {
      */
     public Setup setup(UUID accountId, UUID officiumProjectId, String officiumProjectName, UUID harnessProjectId,
             String apiBase) {
+        return setup(accountId, officiumProjectId, officiumProjectName, harnessProjectId, apiBase, null);
+    }
+
+    /** As above, the enrollment code ending with the MCP client's authorization (JAVA-1513). */
+    public Setup setup(UUID accountId, UUID officiumProjectId, String officiumProjectName, UUID harnessProjectId,
+            String apiBase, UUID signInFamily) {
         if (harnessProjectId != null) {
             HarnessProject project = ensurePresetIfEditable(accountId, harnessProjectId);
             return new Setup(project.id(), project.name(), false, null,
@@ -81,7 +102,7 @@ public class HarnessBootstrapService {
                 ? linked
                 : harness.createProject(accountId, officiumProjectName, officiumProjectId);
         ensurePresetIfEditable(accountId, project.id());
-        Bootstrap bootstrap = bootstrap(accountId, project.id(), apiBase);
+        Bootstrap bootstrap = bootstrap(accountId, project.id(), apiBase, signInFamily);
         return new Setup(project.id(), project.name(), linked == null, bootstrap.expiresAt(), bootstrap.commands());
     }
 
@@ -111,10 +132,11 @@ public class HarnessBootstrapService {
         return """
                 %1$s works best with a harness: rules, skills and hooks from Fluxor.
 
-                In every session, check whether `.harness/fluxor.json` or `.harness/harness.json` exists \
-                at the git root.
-                - Exists: set up, or declined. Say nothing about it. If the user says they changed the \
-                harness in Fluxor, run `python3 .harness/bin/fluxor-sync.py pull`.
+                H: `.harness`, or `harnessDir` in the git root's `.fluxor.local.json`. S: its `localDir`, else H.
+
+                In every session, check whether `S/fluxor.json` or `H/harness.json` exists.
+                - Exists: set up, or declined. Say nothing. If the user says they changed the \
+                harness in Fluxor, run `python3 S/bin/fluxor-sync.py pull`.
                 - Missing: do the user's request first, then end your first answer of the session with \
                 step 2's question, once. Step 1 runs only on a yes.
                 - "Configure %1$s", in any words, starts at step 2 right away.
@@ -126,12 +148,12 @@ public class HarnessBootstrapService {
                 not, you can resume it at any time by asking me to configure %1$s."
                 3. Yes: run the commands step 1's setup operation returns, in order (`python` if no \
                 `python3`), then, on that same yes, \
-                `python3 .harness/bin/fluxor-sync.py approve --consented --all` to wire the hooks. \
+                `python3 S/bin/fluxor-sync.py approve --consented --all`. \
                 Say it is set up; hooks take effect next session.
-                4. No: write `.harness/fluxor.json` with `{"declined": true}` and do not ask again.
+                4. No: write `S/fluxor.json` with `{"declined": true}` and do not ask again.
                 5. Never run `approve --consented` without the user's yes to those exact hooks. When a \
                 pull reports `hook <key> changed` or hooks waiting for consent, run \
-                `python3 .harness/bin/fluxor-sync.py approve <key>` (or `--all`), show the user its \
+                `python3 S/bin/fluxor-sync.py approve <key>` (or `--all`), show the user its \
                 output, and add `--consented` only if they say yes.
                 """.formatted(product.name(), product.findProject(), product.whatGetsInstalled());
     }
@@ -156,12 +178,12 @@ public class HarnessBootstrapService {
     public static final String OFFICIUM_SETUP_PAGE = "https://javadaba.com/developers/docs/officium-mcp/setup";
 
     public static final Product OFFICIUM = new Product("Officium",
-            "Take `project.id` from `.harness/config/backlog.json`, else `projects.list` "
+            "Take `project.id` from `H/config/backlog.json`, else `projects.list` "
                     + "(none: tell the user to create one at https://javadaba.com/officium/app, and stop; several: "
                     + "ask which). The setup operation is `harness.setup`: that `projectId`, plus `harnessProjectId` "
-                    + "when `.harness/fluxor.json` names one.",
+                    + "when `S/fluxor.json` names one.",
             "You can see everything that will be installed, and what each piece does, on the support page: "
-                    + OFFICIUM_SETUP_PAGE + ".");
+                    + OFFICIUM_SETUP_PAGE + ". Needs Python 3 and Node.js 20+.");
 
     /** The preset Officium's setup adds, from Fluxor's market (JAVA-161). */
     static final String OFFICIUM_PRESET = "officium";

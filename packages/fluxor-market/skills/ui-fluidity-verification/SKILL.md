@@ -82,7 +82,8 @@ tolerances and their false-positive traps are in `references/layout-pathologies.
   outside every scrollable area. Rules: `clipped-text`, `unreachable-content`, `unreachable-fixed`.
 - **L3 Non-collision.** In-flow siblings do not overlap: `overlap`.
 - **L4 Hit-testability.** A tap at a visible control's center hits that control, and undersized
-  targets keep WCAG 2.2 SC 2.5.8's 24 px spacing circle. Rules: `occluded-target`, `target-size`.
+  targets keep WCAG 2.2 SC 2.5.8's 24 px spacing circle. A control a fixed bar covers is fine while scrolling
+  clears it, and a modal layer anywhere above it in the hit stack (one spanning the viewport) is not an occluder. Text a scroller between it and the clipper shows by scrolling is not clipped text. Rules: `occluded-target`, `target-size`.
 - **L5 Scroll reachability.** One scroller per axis under a finger. Rules: `scroll-trap`,
   `touch-action-block`, `blocking-scroll-listener`.
 - **L6 Device-pixel integrity.** Boxes that touch in layout snap to the same device pixel:

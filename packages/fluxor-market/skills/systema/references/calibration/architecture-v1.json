@@ -1,0 +1,14 @@
+{
+  "version": "architecture-v1",
+  "dimension": "modularity",
+  "rubric": "references/rubric-architecture.md",
+  "note": "Anchor cases a judge panel is calibrated against. A case is a described structure with the level the owner assigned; expected scores sit inside the rubric's band for that level.",
+  "cases": [
+    { "id": "narrow-seams", "level": 5, "score": [90, 100], "structure": "12 packages, each imports only its declared dependencies, no shared utils package, fan-out <= 3" },
+    { "id": "one-leaky-seam", "level": 4, "score": [70, 89], "structure": "clear layering; one UI package re-exports a store's internal type" },
+    { "id": "growing-hub", "level": 3, "score": [50, 69], "structure": "a `common` package with fan-in 20 and fan-out 8, features split across three packages" },
+    { "id": "fan-out-change", "level": 2, "score": [25, 49], "structure": "adding a field edits 6 packages; packages import each other's internals by path" },
+    { "id": "one-ball", "level": 1, "score": [1, 24], "structure": "one package holds routing, storage and rendering; nothing is replaceable" },
+    { "id": "no-evidence", "level": null, "score": null, "verdict": "unknown", "structure": "the pack lists no graph and no readable files" }
+  ]
+}

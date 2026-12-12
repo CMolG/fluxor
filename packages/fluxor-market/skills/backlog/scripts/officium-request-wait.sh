@@ -17,7 +17,8 @@
 # doubling to 30 s) and count against the same deadline.
 #
 # Token: OFFICIUM_HEARTBEAT_TOKEN, or the file OFFICIUM_HEARTBEAT_TOKEN_FILE (default
-# ~/.config/officium/heartbeat-token). API: OFFICIUM_API_URL, else https://javadaba.com/api.
+# ~/.config/officium/heartbeat-token). API: OFFICIUM_API_URL, else `apiUrl` in
+# <harness>/config/backlog.json, else https://javadaba.com/api.
 # The token reaches curl through --config on stdin, never its argv.
 
 umask 077
@@ -40,11 +41,16 @@ if [ -z "$token" ]; then
   exit 1
 fi
 
-api="${OFFICIUM_API_URL:-https://javadaba.com/api}"
+api="${OFFICIUM_API_URL:-}"
+if [ -z "$api" ]; then   # apiUrl in <harness>/config/backlog.json, else production
+  _h="${HARNESS_DIR:-}"
+  [ -n "$_h" ] || _h="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.harness"
+  _re='"apiUrl"[[:space:]]*:[[:space:]]*"(https?://[^"[:space:]]+)"'
+  [ -r "$_h/config/backlog.json" ] && [[ $(tr -d '\r\n' <"$_h/config/backlog.json") =~ $_re ]] && api="${BASH_REMATCH[1]}"
+fi
+case "$api" in "" | *\\* | *\"* | *\'*) api='https://javadaba.com/api' ;; esac
 api="${api%/}"
 poll="${OFFICIUM_REQUEST_POLL:-25}"
-answer_file="$(mktemp)"
-trap 'rm -f "$answer_file"' EXIT
 deadline=$(( $(date +%s) + minutes * 60 ))
 backoff=1
 
@@ -53,12 +59,15 @@ while :; do
     echo "OFFICIUM_REQUEST_TIMEOUT $id"
     exit 0
   fi
-  code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -s -o "$answer_file" \
-    -w '%{http_code}' --max-time $(( poll + 15 )) --config - \
+  # The answer is kept in a variable, never a file under a shared temporary folder.
+  answer="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -s \
+    -w '\n%{http_code}' --max-time $(( poll + 15 )) --config - \
     "$api/officium/v1/requests/$id/wait?wait=$poll" 2>/dev/null)" || true
+  code="${answer##*$'\n'}"
+  case "$answer" in *$'\n'*) answer="${answer%$'\n'*}" ;; *) answer="" ;; esac
   case "$code" in
     200)
-      status="$(grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' "$answer_file" | head -1 \
+      status="$(printf '%s\n' "$answer" | grep -o '"status"[[:space:]]*:[[:space:]]*"[a-z]*"' | head -1 \
         | sed 's/.*"\([a-z]*\)"$/\1/')"
       case "$status" in
         done) echo "OFFICIUM_REQUEST_DONE $id" ;;

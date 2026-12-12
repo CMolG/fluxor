@@ -478,6 +478,41 @@ class HarnessSnapshotServiceTest {
                 .isEqualTo(Map.of("id", "{{OFFICIUM_PROJECT_ID}}"));
     }
 
+    /** card://JAVA-2146: the Cloud's pulled config, pinned byte for byte, whichever way the id arrives. */
+    private static final String CLOUD_BACKLOG_JSON = "{\n  \"boardUrl\" : \"https://javadaba.com/officium/app\",\n"
+            + "  \"mcpServer\" : \"officium\",\n  \"mcpUrl\" : \"https://board.example.com/api/officium/mcp\",\n"
+            + "  \"project\" : {\n    \"id\" : \"" + BOARD + "\"\n  },\n  \"provider\" : \"officium\"\n}\n";
+
+    private void addConfiguredBacklog() {
+        repo.addItem(new HarnessItem("backlog", 2, HarnessItemKind.SKILL, "Backlog", "", "# Backlog\n",
+                Map.of("packaging", "traditional", "config", Map.of("file", "backlog.json")), "test", "1.7.1", null));
+        repo.addItem(new HarnessItem("officium-cloud", 1, HarnessItemKind.PRESET, "Officium", "", "",
+                Map.of("items", List.of(Map.of("key", "backlog", "params", backlogConfig()))), "test", null, null));
+    }
+
+    @Test
+    void theCloudPresetOnALinkedProjectPullsTheSameBacklogConfigAsAlways() {
+        addConfiguredBacklog();
+        HarnessProject linked = harness.createProject(account, "linked", BOARD);
+        harness.applyPreset(account, linked.id(), "officium-cloud", 0);
+
+        assertThat(service.snapshot(account, linked.id()).files().stream()
+                .filter(f -> f.path().equals(".harness/config/backlog.json")).findFirst().orElseThrow().content())
+                .isEqualTo(CLOUD_BACKLOG_JSON);
+    }
+
+    @Test
+    void aProjectIdGivenAtApplyFillsTheConfigOfAProjectLinkedToNoBoard() {
+        addConfiguredBacklog();
+        HarnessProject unlinked = harness.createProject(account, "unlinked", null);
+        harness.applyPreset(account, unlinked.id(), "officium-cloud", 0, Map.of("OFFICIUM_PROJECT_ID", BOARD.toString()));
+
+        assertThat(service.snapshot(account, unlinked.id()).files().stream()
+                .filter(f -> f.path().equals(".harness/config/backlog.json")).findFirst().orElseThrow().content())
+                .as("the given id is no config key of its own")
+                .isEqualTo(CLOUD_BACKLOG_JSON);
+    }
+
     @Test
     void aConfigFileNameOutsideTheConfigFolderIsRefused() {
         repo.addItem(new HarnessItem("evil", 1, HarnessItemKind.SKILL, "Evil", "", "# Evil\n",

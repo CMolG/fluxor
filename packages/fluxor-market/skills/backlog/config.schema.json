@@ -11,6 +11,12 @@
     }
   },
   "properties": {
+    "officiumAccess": {
+      "description": "Use isolated-agent to route each agent-initiated Officium call through a fresh low-cost agent. The default uses the client's native tool directly.",
+      "type": "string",
+      "enum": ["native", "isolated-agent"],
+      "default": "native"
+    },
     "provider": {
       "description": "Adapter to use: references/adapter-<provider>.md in the skill. Default: autodetected (a connected MCP server matching a shipped adapter; `officium` is the one shipped today).",
       "type": "string",
@@ -21,8 +27,13 @@
       "type": "string",
       "minLength": 1
     },
+    "apiUrl": {
+      "description": "Officium adapter only: the server's base, which `/officium/v1/...` and `/officium/mcp` are appended to (`https://javadaba.com/api` on Cloud, `http://127.0.0.1:8190` on a Local install). The `OFFICIUM_API_URL` environment variable overrides it. Default: `https://javadaba.com/api`.",
+      "type": "string",
+      "pattern": "^https?://[^\\s'\"\\\\]+$"
+    },
     "mcpUrl": {
-      "description": "MCP endpoint; the `claude mcp add` / `codex mcp add` setup commands are derived from it. Default: none (the setup commands cannot be built without it).",
+      "description": "MCP endpoint; the `claude mcp add` / `codex mcp add` setup commands are derived from it. Default: for the Officium adapter `<apiUrl>/officium/mcp`, else none (the setup commands cannot be built without it).",
       "type": "string",
       "pattern": "^https?://\\S+$"
     },
@@ -146,6 +157,19 @@
       "description": "Path, relative to the harness directory, of the project rule that says which decisions still need a person. When set, a business decision it does not reserve for a person is the agent's (step 5), not a wall. Default: none, and every missing business decision is a wall.",
       "type": "string",
       "minLength": 1
+    },
+    "decisions": {
+      "description": "Recorded decisions (ADRs) kept as tracker pages. Absent: the SKILL's \"Decisions (ADRs)\" section and scripts/officium-adr-check.mjs are off and the project behaves as before.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["docPrefix"],
+      "properties": {
+        "docPrefix": {
+          "description": "Path prefix of the ADR pages, for example `adr/`. Search and numbering look only under it.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9/_-]*/$"
+        }
+      }
     },
     "codeReferences": {
       "description": "How code, tests and commits reference cards, Apple Radar style (`card://PROJ-123`). Default: {\"scheme\": \"card\"}.",

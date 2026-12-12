@@ -1,0 +1,12 @@
+databaseChangeLog:
+  - changeSet:
+      id: 201-fluxor-device-unlink-undo
+      author: javadaba
+      context: default
+      comment: JAVA-2279. Track Undo separately so a permanent revocation cannot be restored. Idempotent, because the first id (185) already ran on dev databases.
+      changes:
+        - sql:
+            sql: |
+              alter table fluxor_device add column if not exists unlink_undo_until timestamptz;
+              create index if not exists idx_fluxor_device_unlink_undo_until
+                on fluxor_device (unlink_undo_until) where unlink_undo_until is not null;

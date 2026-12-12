@@ -18,7 +18,7 @@
       "default": 3
     },
     "budget": {
-      "description": "Character budget for the injected block; the tail is trimmed beyond it. Default: 14000. Env override: ATOMS_BUDGET.",
+      "description": "Target size in characters. Oversized sets link full mods and then the role by path. Runtime restrictions and complete tags take priority over the target. Default: 14000. Env override: ATOMS_BUDGET.",
       "type": "integer",
       "minimum": 1,
       "default": 14000

@@ -89,7 +89,8 @@ class FlowDefinitionValidatorTest {
 
     @Test
     void anotherFormatVersionIsRejected() {
-        assertRejected(document(Map.of("version", "2")), "'version' must be \"1\"");
+        assertRejected(document(Map.of("version", "3")), "'version' must be \"1\" or \"2\"");
+        FlowDefinitionValidator.validateStructure(document(Map.of("version", "2")));
     }
 
     @Test
@@ -130,6 +131,35 @@ class FlowDefinitionValidatorTest {
                 loop("l", "step-b", "step-a", 3)))), "Every loop needs an id of its own");
         assertRejected(document(Map.of("loops", List.of(loop("outer", "step-b", "step-a", 3),
                 loop("inner", "step-b", "step-a", 3)))), "cannot be nested or overlap");
+    }
+
+    @Test
+    void aVerdictLoopNeedsAnEvaluatorInItsBodyAndAWellFormedExit() {
+        FlowDefinitionValidator.validateStructure(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "step-b", "verdict", "PASS", "rubric", "8 of 10"))))));
+        FlowDefinitionValidator.validateStructure(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "step-a", "verdict", "PASS"))))));
+
+        assertRejected(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "ghost", "verdict", "PASS"))))), "which it does not repeat");
+        assertRejected(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "step-b", "verdict", " "))))), "exit.verdict");
+        assertRejected(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "step-b", "verdict", "x".repeat(65)))))), "exit.verdict");
+        assertRejected(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "step-b", "verdict", "P", "extra", 1))))), "unknown field");
+        assertRejected(document(Map.of("loops", List.of(
+                verdictLoop(Map.of("evaluatorStepId", "step-b", "verdict", "P", "rubric", 3))))),
+                "rubric must be text");
+        assertRejected(document(Map.of("loops", List.of(verdictLoop("PASS")))), "exit must be an object");
+        assertRejected(document(Map.of("loops", List.of(Map.of("id", "l", "sourceStepId", "step-b",
+                "targetStepId", "step-a", "exit", Map.of("evaluatorStepId", "step-b", "verdict", "P"))))),
+                "maxIterations must be a whole number");
+    }
+
+    private static Map<String, Object> verdictLoop(Object exit) {
+        return Map.of("id", "l", "sourceStepId", "step-b", "targetStepId", "step-a", "maxIterations", 5,
+                "exit", exit);
     }
 
     private static Map<String, Object> document(Map<String, Object> extra) {

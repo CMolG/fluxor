@@ -1,0 +1,27 @@
+{
+  "$schema": "../../schemas/hook.schema.json",
+  "id": "officium-usage",
+  "kind": "hook",
+  "version": "1.0.0",
+  "description": "Reports each finished session to Officium (the cards it worked, the model, effort and tokens of each stretch, test time, subagents) so your Value report fills; needs Node.js 20 or later, and does nothing without it.",
+  "tags": [
+    "officium",
+    "cost",
+    "agents"
+  ],
+  "event": "stop",
+  "timeoutMs": 15000,
+  "requires": {
+    "atoms": [
+      "backlog"
+    ]
+  },
+  "sends": {
+    "to": "{{OFFICIUM_API}}",
+    "what": [
+      "token counts, model names, timestamps, card keys and test spans; never prompts, replies, file contents or tool output",
+      "the machine's name",
+      "the account's Officium heartbeat token, to authenticate"
+    ]
+  }
+}

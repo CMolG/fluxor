@@ -21,7 +21,18 @@ public record HarnessItem(
         String provenance,
         String marketVersion,
         String contentHash,
-        HarnessOwnership ownership) {
+        HarnessOwnership ownership,
+        ForkOrigin forkedFrom) {
+
+    public record ForkOrigin(String key, int version) {
+    }
+
+    public HarnessItem(String key, int version, HarnessItemKind kind, String title, String description, String body,
+            Map<String, Object> spec, String provenance, String marketVersion, String contentHash,
+            HarnessOwnership ownership) {
+        this(key, version, kind, title, description, body, spec, provenance, marketVersion, contentHash, ownership,
+                null);
+    }
 
     /** A market item: it belongs to nobody (card://JAVA-750). */
     public HarnessItem(String key, int version, HarnessItemKind kind, String title, String description, String body,

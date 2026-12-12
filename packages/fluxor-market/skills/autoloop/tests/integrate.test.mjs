@@ -1,8 +1,9 @@
 // The review's integration, on a scratch repository with a bare remote: a conflict resolved on the
 // control branch, a push another slot beat that is retried by merging, and never a force.
+import { mkdtempSync } from '../../../tools/test-fixtures/temp-dir.mjs';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runner } from '../scripts/lib/context.mjs';
@@ -98,6 +99,33 @@ describe('integrate', () => {
     assert.equal(push(reviewer.git, { remote: 'origin', target: 'cb', key: 'K-4' }).attempts, 1);
   });
 
+  // card://JAVA-2314: a sweep's checkpoints are reviewed while it goes on, by merging its published cp/ refs.
+  test('an in-flight review merges the checkpoints up to the one named, and its push drops the refs it contains', () => {
+    const { clone } = world();
+    const sweep = clone('sweep');
+    sweep.must(['switch', '-q', '--no-track', '-c', 'wt/E-1', 'origin/cb']);
+    sweep.commit('one.txt', '1\n', 'Checkpoint one (K-1)');
+    sweep.must(['push', '-q', 'origin', 'wt/E-1:refs/heads/cp/E-1/K-1']);
+    sweep.commit('two.txt', '2\n', 'Checkpoint two (K-2)');
+    sweep.must(['push', '-q', 'origin', 'wt/E-1:refs/heads/cp/E-1/K-2']);
+    const reviewer = clone('reviewer');
+    const key = 'E-1@review';
+
+    assert.equal(merge(reviewer.git, { remote: 'origin', target: 'cb', key }).code, EXIT.error, 'no --upto, no merge');
+    const m = merge(reviewer.git, { remote: 'origin', target: 'cb', key, upto: 'K-1' });
+    assert.equal(m.code, EXIT.ok, m.error);
+    assert.equal(push(reviewer.git, { remote: 'origin', target: 'cb', key }).code, EXIT.ok);
+
+    const check = clone('check');
+    check.must(['switch', '-q', 'cb']);
+    assert.equal(readFileSync(join(check.dir, 'one.txt'), 'utf8'), '1\n');
+    assert.equal(existsSync(join(check.dir, 'two.txt')), false, 'what was built after the checkpoint stays out');
+    const refs = check.must(['ls-remote', '--heads', 'origin', 'cp/E-1/*']);
+    assert.match(refs, /cp\/E-1\/K-2/, 'a checkpoint the push did not contain stays published');
+    assert.doesNotMatch(refs, /cp\/E-1\/K-1/);
+    assert.equal(check.git(['ls-remote', '--exit-code', '--heads', 'origin', 'wt/E-1']).status, 2, 'the sweep branch was never published');
+  });
+
   test('abort leaves the worktree on the control branch tip, and an unpublished card is refused', () => {
     const { seed, clone } = world();
     const author = clone('author');
@@ -179,3 +207,27 @@ describe('integrate', () => {
     for (const p of pushes) assert.doesNotMatch(p, /force|'-f'|'\+/);
   });
 });
+
+// card://JAVA-2648: a failed status or restore is never permission to switch or push.
+for (const command of ['status', 'checkout']) {
+  test(`integration reports a failed ${command} and keeps the original branch`, () => {
+    const { seed, clone } = world();
+    seed.commit('machine.json', 'base\n', 'machine base');
+    seed.must(['push', '-q', 'origin', 'main:cb']);
+    const reviewer = clone('reviewer');
+    reviewer.must(['switch', '-q', '-c', 'inspection', 'origin/cb']);
+    writeFileSync(join(reviewer.dir, 'machine.json'), 'rewritten\n');
+    const calls = [];
+    const faulty = (args) => {
+      calls.push(args);
+      if (args[0] === command || args[1] === command) return { status: 1, stdout: '', stderr: `${command} failed` };
+      return reviewer.git(args);
+    };
+    const result = merge(faulty, { remote: 'origin', target: 'cb', key: 'K-1', syncOwned: ['machine.json'] });
+    assert.equal(result.code, EXIT.error);
+    assert.match(result.error, new RegExp(`${command} failed`));
+    assert.equal(reviewer.must(['branch', '--show-current']), 'inspection');
+    assert.equal(readFileSync(join(reviewer.dir, 'machine.json'), 'utf8'), 'rewritten\n');
+    assert.ok(!calls.some((args) => ['switch', 'push', 'merge'].includes(args[0])));
+  });
+}

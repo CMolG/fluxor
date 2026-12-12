@@ -22,6 +22,7 @@ class Project(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         subprocess.run(["git", "init", "-q"], cwd=self.tmp, check=True)
         self.packs = self.tmp / ".harness" / "packs"
         self.backend = support.META / "ceet-backend-engineer"

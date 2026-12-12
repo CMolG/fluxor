@@ -88,8 +88,9 @@ public final class FlowDefinitionValidator {
     @SuppressWarnings("unchecked")
     private static void validateFormat(Map<String, Object> definition, List<Object> steps,
             Map<String, List<String>> dependsOnById) {
-        if (definition.containsKey("version") && !FlowCompiler.FORMAT_VERSION.equals(definition.get("version"))) {
-            throw invalid("'version' must be \"1\"");
+        if (definition.containsKey("version") && !FlowCompiler.FORMAT_VERSION.equals(definition.get("version"))
+                && !FlowCompiler.GATE_FORMAT_VERSION.equals(definition.get("version"))) {
+            throw invalid("'version' must be \"1\" or \"2\"");
         }
         requireType(definition, "", "format", String.class);
         requireType(definition, "", "id", String.class);
@@ -122,7 +123,10 @@ public final class FlowDefinitionValidator {
                 throw invalid("rootStepId '" + root + "' depends on other steps, so it cannot be the first");
             }
         }
-        validateLoops(definition.get("loops"), dependsOnById);
+        FlowGateValidator.validate(definition, steps, dependsOnById);
+        validateLoops(definition.get("loops"), dependsOnById, FlowGateValidator.gateIds(steps),
+                FlowGateValidator.returns(steps));
+        FlowRoutes.validate(definition, steps, dependsOnById);
     }
 
     /**
@@ -154,9 +158,10 @@ public final class FlowDefinitionValidator {
                 && group.get("notes") instanceof List<?> notes && notes.stream().allMatch(context::containsKey);
     }
 
-    private static void validateLoops(Object raw, Map<String, List<String>> dependsOnById) {
+    private static void validateLoops(Object raw, Map<String, List<String>> dependsOnById, Set<String> gates,
+            List<FlowGraph.Loop> returns) {
         if (raw == null) {
-            return;
+            raw = List.of();
         }
         if (!(raw instanceof List<?> rawLoops)) {
             throw invalid("'loops' must be an array");
@@ -176,15 +181,47 @@ public final class FlowDefinitionValidator {
                 throw invalid("loops[id=" + id + "].maxIterations must be a whole number from 1 to "
                         + FlowGraph.LOOP_MAX_ITERATIONS);
             }
-            loops.add(new FlowGraph.Loop(id, source, target));
+            if (gates.contains(source)) {
+                throw invalid("loops[id=" + id + "] starts at the human gate '" + source
+                        + "': a gate's way back is its requestChangesTo");
+            }
+            loops.add(new FlowGraph.Loop(id, source, target, exit(id, loop.get("exit"))));
         }
         Map<String, List<String>> next = new LinkedHashMap<>();
         dependsOnById.forEach((stepId, deps) -> deps.forEach(
                 dep -> next.computeIfAbsent(dep, k -> new ArrayList<>()).add(stepId)));
-        List<String> problems = FlowGraph.loopProblems(loops, next, dependsOnById, id -> "'" + id + "'");
+        List<String> problems = new ArrayList<>(
+                FlowGraph.loopProblems(loops, next, dependsOnById, id -> "'" + id + "'"));
+        problems.addAll(FlowGraph.returnProblems(loops, returns, next, dependsOnById, id -> "'" + id + "'"));
         if (!problems.isEmpty()) {
             throw invalid(problems.get(0));
         }
+    }
+
+    private static FlowGraph.LoopExit exit(String loopId, Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        String where = "loops[id=" + loopId + "].exit";
+        if (!(raw instanceof Map<?, ?> exit)) {
+            throw invalid(where + " must be an object");
+        }
+        for (Object key : exit.keySet()) {
+            if (!Set.of("evaluatorStepId", "verdict", "rubric").contains(key)) {
+                throw invalid(where + " has an unknown field '" + key + "'");
+            }
+        }
+        if (!(exit.get("evaluatorStepId") instanceof String evaluator) || evaluator.isBlank()) {
+            throw invalid(where + ".evaluatorStepId must be the id of a step");
+        }
+        if (!(exit.get("verdict") instanceof String verdict) || verdict.isBlank()
+                || verdict.trim().length() > FlowGraph.VERDICT_MAX_LENGTH) {
+            throw invalid(where + ".verdict must be text of 1 to " + FlowGraph.VERDICT_MAX_LENGTH + " characters");
+        }
+        if (exit.get("rubric") != null && !(exit.get("rubric") instanceof String)) {
+            throw invalid(where + ".rubric must be text");
+        }
+        return new FlowGraph.LoopExit(evaluator, verdict.trim(), (String) exit.get("rubric"));
     }
 
     private static void requireType(Map<String, Object> map, String where, String field, Class<?> type) {

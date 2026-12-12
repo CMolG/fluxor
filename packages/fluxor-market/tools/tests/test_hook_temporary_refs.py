@@ -19,7 +19,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 HOOK = REPO / "market" / "hooks" / "officium-temporary-refs"
 CARD_REFS = REPO / "skills" / "backlog" / "scripts" / "card_refs.py"
-CARD_ID = "22222222-3333-4444-8555-666666666666"
+CARD_ID = "08855ab9-90cb-4350-bedf-170e2b7599db"
 OTHER_ID = "11111111-2222-3333-4444-555555555555"
 KEY = "JAVA-7"
 
@@ -84,6 +84,7 @@ class Runner:
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.project = Project(self.tmp / "project")
 
     def tearDown(self):
@@ -113,6 +114,14 @@ class Runner:
         self.assertEqual(result.stdout.strip(), "")
 
     # --- the block, and what lifts it
+
+    def test_the_per_operation_tool_is_held_like_the_dispatcher(self):
+        # JAVA-1850: the `tools` and `core` surfaces name the tool after the operation.
+        self.project.source(f"# card://{KEY} [temporary]: drop the shim once the API ships\nx = 1\n")
+        self.project.remember(card_answer(CARD_ID, KEY, escaped=True))
+        flat = {"tool_name": "mcp__officium__cards_move", "tool_input": move()["tool_input"]["params"]}
+        self.assert_blocked(self.run_hook(flat))
+        self.assert_passes(self.run_hook({**flat, "tool_input": {**flat["tool_input"], "status": "doing"}}))
 
     def test_a_move_to_review_with_a_temporary_reference_is_blocked(self):
         self.project.source(f"# card://{KEY} [temporary]: drop the shim once the API ships\nx = 1\n")

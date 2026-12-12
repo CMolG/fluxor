@@ -2,9 +2,9 @@
   "$schema": "../../schemas/skill.schema.json",
   "id": "autoloop",
   "kind": "skill",
-  "version": "1.18.0",
+  "version": "1.74.1",
   "packaging": "traditional",
-  "description": "Runs the backlog with N background Claude sessions in parallel, one card each in its own git worktree, integrating into one control branch: a detached supervisor recycles each session between cards, an atomic per-card claim keeps two sessions off one card, and the review ends by merging into the control branch and pushing without ever forcing.",
+  "description": "Runs the backlog with N background Claude sessions in parallel, one card each in its own git worktree, integrating into one control branch; a supervisor recycles each session and a per-card claim keeps two off one card. Also reports loop metrics: asks whether the loop improved, what a delivery costs, or to compare runs, models or construction modes.",
   "tags": [
     "backlog",
     "agents",

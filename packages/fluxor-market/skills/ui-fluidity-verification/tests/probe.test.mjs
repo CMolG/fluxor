@@ -93,3 +93,70 @@ test('targetSpacingFailures applies the 24px circle exception of SC 2.5.8', () =
   const bigNeighbor = [box(0, 0, 16, 16), box(18, 0, 60, 44)];
   assert.deepEqual([...g.targetSpacingFailures(bigNeighbor, 24)], [0]);
 });
+
+test('clearableByScroll: a fixed bar over a scrollable item can be scrolled clear', () => {
+  const view = box(0, 0, 390, 480);
+  const bar = box(0, 400, 390, 480);
+  const item = box(20, 380, 370, 440);                       // under the bar's top edge
+  assert.equal(g.clearableByScroll(item, bar, view, { up: 200, down: 0 }), true);
+});
+
+test('clearableByScroll: the last item of an unscrollable column stays covered', () => {
+  const view = box(0, 0, 390, 480);
+  const bar = box(0, 400, 390, 480);
+  const item = box(20, 420, 370, 470);
+  assert.equal(g.clearableByScroll(item, bar, view, { up: 0, down: 0 }), false);
+  assert.equal(g.clearableByScroll(item, bar, view, { up: 10, down: 0 }), false); // not enough room
+});
+
+test('clearableByScroll: moving clear must not push the control out of the viewport', () => {
+  const view = box(0, 0, 390, 480);
+  const bar = box(0, 0, 390, 80);                            // a fixed top bar
+  const item = box(20, 20, 370, 70);
+  assert.equal(g.clearableByScroll(item, bar, view, { up: 0, down: 100 }), true);
+  assert.equal(g.clearableByScroll(item, bar, view, { up: 300, down: 0 }), false);
+});
+
+test('coversViewport: a full-screen scrim is modal by construction, a bottom bar is not', () => {
+  const view = box(0, 0, 390, 844);
+  assert.equal(g.coversViewport(box(0, 0, 390, 844), view), true);
+  assert.equal(g.coversViewport(box(-1, -1, 391, 845), view), true);
+  assert.equal(g.coversViewport(box(0, 760, 390, 844), view), false);
+  assert.equal(g.coversViewport(box(0, 0, 300, 844), view), false);
+});
+
+test('outsideClip: a control past the edge of its scroller needs a scroll, a contained one does not', () => {
+  const clip = box(0, 0, 390, 300);
+  assert.equal(g.outsideClip(box(20, 100, 120, 150), clip), false);
+  assert.equal(g.outsideClip(box(340, 100, 430, 150), clip), true);   // a tab half past the right edge
+  assert.equal(g.outsideClip(box(20, 280, 120, 330), clip), true);    // a row half below the bottom edge
+});
+
+test('clipToScrollers: text one sideways scroll away is not cut, text past the clipper itself still is (JAVA-2166)', () => {
+  const pb = box(0, 0, 390, 800);
+  const chipRow = box(0, 0, 390, 40);
+  const chip = box(380, 4, 460, 36);                           // runs past the row's end
+  const shown = g.clipToScrollers(chip, [chipRow]);
+  assert.deepEqual({ ...g.excess(shown, pb) }, { left: 0, top: 0, right: 0, bottom: 0 });
+  assert.equal(g.clipToScrollers(box(400, 4, 460, 36), [chipRow]), null);   // wholly in the scroll range
+  const direct = g.clipToScrollers(chip, []);                  // no inner scroller: reported as before
+  assert.equal(g.excess(direct, pb).right, 70);
+});
+
+test('modalAbove: a viewport-covering layer in the stack makes the control inert, a small bar does not (JAVA-2166)', () => {
+  const view = box(0, 0, 390, 844);
+  assert.equal(g.modalAbove([box(0, 600, 390, 844), box(0, 0, 390, 844)], view), true);   // card over a blocker
+  assert.equal(g.modalAbove([box(0, 780, 390, 844)], view), false);                         // a lone non-modal bar
+  assert.equal(g.modalAbove([], view), false);
+});
+
+test('clipperReaches: a fixed box escapes the clipper unless an ancestor above it is its containing block (JAVA-2166)', () => {
+  const el = (position, containing = false) => ({ position, containing });
+  assert.equal(g.clipperReaches([el('static'), el('relative'), el('static')]), true);
+  assert.equal(g.clipperReaches([el('absolute'), el('static')]), true);
+  assert.equal(g.clipperReaches([el('static'), el('fixed'), el('static')]), false);          // the phone's floating Add photos
+  assert.equal(g.clipperReaches([el('fixed'), el('static', true), el('static')]), true);     // a transformed wrapper holds it
+  assert.equal(g.clipperReaches([el('fixed'), el('static'), el('static', true)]), true);     // the clipper itself holds it
+  assert.equal(g.clipperReaches([el('static', true), el('fixed'), el('static')]), false);    // the container sits below it
+  assert.equal(g.clipperReaches([]), true);
+});

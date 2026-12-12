@@ -1,0 +1,44 @@
+{
+  "$schema": "../../schemas/flow.schema.json",
+  "id": "parallel-work",
+  "kind": "flow",
+  "version": "1.0.0",
+  "stability": "experimental",
+  "recommendedComplexity": "medium",
+  "cost": "finite",
+  "icon": "MdAccountTree",
+  "iconLibrary": "react-icons/md",
+  "description": "Run independent steps at the same time and join their results in one step. Use it for checks that do not depend on each other.",
+  "tags": [
+    "pattern",
+    "finite"
+  ],
+  "steps": [
+    {
+      "id": "prepare",
+      "prompt": "Provide the draft and the requirements for both checks."
+    },
+    {
+      "id": "facts",
+      "prompt": "Check every claim against the supplied sources.",
+      "prevStepIds": [
+        "prepare"
+      ]
+    },
+    {
+      "id": "tone",
+      "prompt": "Check the draft against the required tone.",
+      "prevStepIds": [
+        "prepare"
+      ]
+    },
+    {
+      "id": "combine",
+      "prompt": "Combine the findings and state what needs to change.",
+      "prevStepIds": [
+        "facts",
+        "tone"
+      ]
+    }
+  ]
+}

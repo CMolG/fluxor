@@ -12,6 +12,7 @@ import com.javadaba.contexts.fluxor.domain.ports.HarnessRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -90,12 +91,91 @@ public class HarnessOwnItemService {
         return item;
     }
 
+    /** A fork: the item as the account's own, and whether this call made it (false when it already existed). */
+    public record Forked(HarnessItem item, boolean created) {
+    }
+
+    public Forked fork(UUID accountId, String sourceKey) {
+        return fork(accountId, item(accountId, sourceKey, null));
+    }
+
+    /** Retains the earlier directive-only harness route for clients that already use it. */
+    public Forked forkDirective(UUID accountId, String sourceKey) {
+        HarnessItem source = item(accountId, sourceKey, null);
+        if (source.kind() != HarnessItemKind.DIRECTIVE) {
+            throw new FluxorException("invalid_harness_kind", "Only a directive, a role included, is forked", 422);
+        }
+        return fork(accountId, source);
+    }
+
+    /** Copies an item into the account's Library while keeping the original lineage across forks. */
+    Forked fork(UUID accountId, HarnessItem source) {
+        var origin = source.forkedFrom() == null
+                ? new HarnessItem.ForkOrigin(source.key(), source.version())
+                : source.forkedFrom();
+        String leaf = source.key().substring(source.key().indexOf('.') + 1);
+        String name = source.own()
+                ? UUID.nameUUIDFromBytes(source.key().getBytes(StandardCharsets.UTF_8)).toString()
+                : leaf;
+        // The previous release looks up only u<first 8 of the account>.<leaf>, so a copy this release writes
+        // there is found by its repeat. The full account key stays for a short key another owner or origin holds.
+        List<String> keys = List.of("u" + accountId.toString().substring(0, 8) + "." + leaf,
+                "u" + accountId + "." + name);
+        for (String key : keys) {
+            var existing = catalog.findItem(key, null).filter(item -> sameFork(item, accountId, origin));
+            if (existing.isPresent()) {
+                return new Forked(existing.get(), false);
+            }
+        }
+        String nameToCopy = !source.own() && "role".equals(source.spec().get("atom"))
+                ? source.key()
+                : source.title();
+        String title = nameToCopy.endsWith(" (yours)") ? nameToCopy : nameToCopy + " (yours)";
+        FluxorException taken = null;
+        for (String key : keys) {
+            var held = catalog.findItem(key, null);
+            if (held.isPresent()) {
+                // A concurrent request may have written this very copy since the first lookup.
+                if (sameFork(held.get(), accountId, origin)) {
+                    return new Forked(held.get(), false);
+                }
+                continue;
+            }
+            HarnessItem copy = new HarnessItem(key, 1, source.kind(), title, source.description(), source.body(),
+                    source.spec(), "forked from " + origin.key() + " v" + origin.version(), null, null,
+                    ownership(accountId, new Sharing("private", null, null), null), origin);
+            try {
+                own.insert(copy);
+                return new Forked(copy, true);
+            } catch (FluxorException ex) {
+                if (!"harness_item_key_taken".equals(ex.code())) {
+                    throw ex;
+                }
+                taken = ex;
+                // A concurrent save may have won the key while this request was copying the same source.
+                var winner = catalog.findItem(key, null).filter(item -> sameFork(item, accountId, origin));
+                if (winner.isPresent()) {
+                    return new Forked(winner.get(), false);
+                }
+            }
+        }
+        throw taken != null
+                ? taken
+                : new FluxorException("harness_item_key_taken",
+                        "The account's copy key is held by another item", 409);
+    }
+
+    private static boolean sameFork(HarnessItem item, UUID accountId, HarnessItem.ForkOrigin origin) {
+        return item.own() && accountId.equals(item.ownership().ownerAccountId()) && item.forkedFrom() != null
+                && origin.key().equals(item.forkedFrom().key());
+    }
+
     /** The author's edit as the next version, which every project following the item moves to. */
     public HarnessItem newVersion(UUID accountId, String key, Directive directive) {
         HarnessItem current = requireMine(accountId, key);
         HarnessItem next = new HarnessItem(key, current.version() + 1, current.kind(), directive.title(),
                 description(directive), body(directive), spec(directive), current.provenance(), null, null,
-                current.ownership());
+                current.ownership(), current.forkedFrom());
         own.insert(next);
         for (HarnessProjectItem follower : own.followers(key)) {
             moveTo(follower, next.version());
@@ -140,7 +220,8 @@ public class HarnessOwnItemService {
         String text = description == null ? "" : description.trim();
         HarnessItem preset = new HarnessItem(key, current == null ? 1 : current.version() + 1, HarnessItemKind.PRESET,
                 title.trim(), text, text, Map.of("items", listed), "saved in Fluxor from a project by its author", null,
-                null, current == null ? ownership(accountId, scoped, null) : current.ownership());
+                null, current == null ? ownership(accountId, scoped, null) : current.ownership(),
+                current == null ? null : current.forkedFrom());
         own.insert(preset);
         return preset;
     }

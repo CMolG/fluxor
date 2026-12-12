@@ -232,11 +232,12 @@ def tokenize(value: str) -> set:
     return {t for t in re.split(r"[^a-z0-9]+", normalize(value)) if len(t) >= 3}
 
 
-def score(text: str, tokens: set) -> int:
-    """Literal port: exact hit +2, substring in either direction +1 (once per token)."""
+def score(text: str, tokens: set, stop: frozenset = frozenset()) -> int:
+    """Literal port: exact hit +2, substring in either direction +1 (once per token). The text's
+    stopwords are dropped as the prompt's are: "for" inside "platform" is not a match."""
     if not tokens:
         return 0
-    component_tokens = tokenize(text)
+    component_tokens = tokenize(text) - stop
     total = 0
     for token in tokens:
         if token in component_tokens:
@@ -253,15 +254,16 @@ def card_text(item: dict) -> str:
                      " ".join(item["tags"]), " ".join(item["domains"])])
 
 
-def score_item(item: dict, body: str, tokens: set) -> int:
-    return CARD_WEIGHT * score(card_text(item), tokens) + (score(body, tokens) if body else 0)
+def score_item(item: dict, body: str, tokens: set, stop: frozenset = frozenset()) -> int:
+    return CARD_WEIGHT * score(card_text(item), tokens, stop) + (score(body, tokens, stop) if body else 0)
 
 
-def rank(items: list, tokens: set, bodies: dict, signals: set = frozenset()) -> list:
+def rank(items: list, tokens: set, bodies: dict, signals: set = frozenset(),
+         stop: frozenset = frozenset()) -> list:
     """What the user wrote rules; the project signals only break ties. Mixing them would let a
     React dependency beat the word "refactor"."""
-    scored = [(it, score_item(it, bodies.get(it["id"], ""), tokens),
-               score_item(it, bodies.get(it["id"], ""), signals) if signals else 0)
+    scored = [(it, score_item(it, bodies.get(it["id"], ""), tokens, stop),
+               score_item(it, bodies.get(it["id"], ""), signals, stop) if signals else 0)
               for it in items]
     scored.sort(key=lambda p: (-p[1], -p[2], p[0]["id"]))
     return [(it, own) for it, own, _ in scored]
@@ -286,9 +288,13 @@ def synonyms_for(token: str, synonyms: dict) -> list:
     return synonyms.get(best, []) if best else []
 
 
+def stopwords(lexicon: dict) -> frozenset:
+    return frozenset(normalize(w) for w in lexicon.get("stopwords", []))
+
+
 def expand(prompt: str, lexicon: dict) -> tuple:
     synonyms = lexicon.get("synonyms", {})
-    stop = set(lexicon.get("stopwords", []))
+    stop = stopwords(lexicon)
     raw = {t for t in tokenize(prompt) if t not in stop}
     expanded = set(raw)
     for token in raw:
@@ -457,10 +463,19 @@ CARD_KEY, LOOP_MARKERS = _card_settings()
 
 def card_source(prompt: str) -> str | None:
     """The card key the prompt names, `loop` for an autonomous loop's iteration, or None."""
+    assigned = os.environ.get("AUTOLOOP_CHECKPOINT", "")
+    if CARD_KEY and CARD_KEY.fullmatch(assigned):
+        return assigned
     match = CARD_KEY.search(prompt) if CARD_KEY else None
     if match:
         return match.group(0)
     return "loop" if any(m in prompt for m in LOOP_MARKERS) else None
+
+
+def excluded_mods() -> set:
+    """The mods this session's phase never mounts, from the loop's AUTOLOOP_EXCLUDED_MODS (comma-separated ids)."""
+    raw = os.environ.get("AUTOLOOP_EXCLUDED_MODS", "")
+    return {m.strip().lower() for m in raw.split(",") if m.strip()}
 
 
 def resolve(prompt: str, cwd: Path, mod_cap: int = None) -> dict | None:
@@ -474,12 +489,13 @@ def resolve(prompt: str, cwd: Path, mod_cap: int = None) -> dict | None:
     signals, evidence = project_signals(cwd, lexicon)
 
     role_bodies = {i["id"]: read_text(i["path"]) for i in catalog["roles"]}
-    role_ranked = rank(catalog["roles"], expanded, role_bodies, signals)
-    mod_ranked = rank(catalog["mods"], expanded, {}, signals)
+    stop = stopwords(lexicon)
+    role_ranked = rank(catalog["roles"], expanded, role_bodies, signals, stop)
+    mod_ranked = rank(catalog["mods"], expanded, {}, signals, stop)
     # Wording preselects only what it may pick (a mod tagged `flow` belongs to a flow, as a step does).
     # A forced @mod: still attaches from the full ranking below.
     wording_mods = [(i, s) for i, s in mod_ranked if wording_can_pick(i)]
-    step_ranked = rank(catalog["steps"], expanded, {}, signals)
+    step_ranked = rank(catalog["steps"], expanded, {}, signals, stop)
 
     dir_ = directives(prompt, lexicon)
     never = never_auto(lexicon)
@@ -502,6 +518,10 @@ def resolve(prompt: str, cwd: Path, mod_cap: int = None) -> dict | None:
     listed = {i["id"] for i, _ in shortlist}
     shortlist += [(i, s) for i, s in mod_ranked if i["id"] in forced and i["id"] not in listed]
     mods = pick_mods(shortlist, forced, incompatible, mod_cap)
+    # The tracker's per-phase exclusions go last, the same as on the board: no wording, project signal
+    # or @mod: directive brings an excluded mod back (AUTOLOOP_EXCLUDED_MODS, set by the loop per unit).
+    excluded = excluded_mods()
+    mods = [m for m in mods if m["id"] not in excluded]
 
     step_ranked = [(i, s) for i, s in step_ranked if wording_can_pick(i)]
     top_step = step_ranked[0][1] if step_ranked else 0
@@ -578,11 +598,12 @@ def render_invariants() -> list:
     return out
 
 
-def render(r: dict, full: bool) -> str:
+def render(r: dict, full: bool, references: bool = False) -> str:
     out = render_invariants()
 
     role, mods, steps, card = r["role"], r["mods"], r["steps"], r.get("card")
 
+    delivery = r.get("delivery", False)
     if not full:
         label = (f"the role from card {card}" if card else role["id"]) \
             + (" + " + ", ".join(m["id"] for m in mods) if mods else "")
@@ -603,7 +624,9 @@ def render(r: dict, full: bool) -> str:
         out.append(f"- Project signals: {', '.join(r['evidence'][:12])}")
     out.append("")
 
-    if card:
+    if card and delivery:
+        out.append(f'<role source="card" card="{card}">Use the assigned phase contract and its required mods.')
+    elif card:
         which = "the card this iteration picks" if card == "loop" else f"card {card}"
         out.append(f'<role source="card" card="{card}">')
         out.append(f"No role is scored from this prompt's wording: {which} names it (the `backlog`")
@@ -624,10 +647,16 @@ def render(r: dict, full: bool) -> str:
     out.append("")
 
     if mods:
+        explicit = {name.lower() for name in r["directives"]["mods"]}
         out.append("<constraints>")
         for m in mods:
             out.append(f'<mod id="{m["id"]}">')
-            out.append(localize(read_text(m["path"]).strip()))
+            required = m["id"] in explicit
+            if references or (delivery and not required):
+                instruction = "Read before applying" if required or not delivery else "Available on demand"
+                out.append(f'{instruction}: `{display(m["path"])}`')
+            else:
+                out.append(localize(read_text(m["path"]).strip()))
             rt = m.get("runtime") or {}
             if rt.get("blockTools"):
                 out.append(f"RUNTIME: tools forbidden while this mod is active — {', '.join(rt['blockTools'])}.")
@@ -637,7 +666,7 @@ def render(r: dict, full: bool) -> str:
         out.append("</constraints>")
         out.append("")
 
-    if steps:
+    if steps and not (delivery or references):
         out.append("<suggested_plan>")
         out.append("Atomic market steps that fit, in execution order. It is a starting skeleton,")
         out.append("not a mandate: drop or reorder whatever does not apply.")
@@ -646,7 +675,7 @@ def render(r: dict, full: bool) -> str:
         out.append("</suggested_plan>")
         out.append("")
 
-    if r["uncovered"]:
+    if r["uncovered"] and not (delivery or references):
         out.append("<uncovered>")
         out.append("Terms from the request with no atom in the catalog: "
                    + ", ".join(sorted(r["uncovered"])[:12]) + ".")
@@ -660,8 +689,13 @@ def render(r: dict, full: bool) -> str:
     out.append("</atoms>")
 
     text = "\n".join(out)
-    if len(text) > BUDGET:
-        text = text[:BUDGET].rsplit("\n", 1)[0] + "\n[set trimmed by the context budget]\n</atoms>"
+    # Never cut a constraint in half. Keep the selected IDs, exclusions and runtime contracts.
+    if len(text) > BUDGET and not references:
+        return render(r, full, references=True)
+    if len(text) > BUDGET and not card:
+        body = localize(r["role_bodies"].get(role["id"], "").strip())
+        if body:
+            text = text.replace(body, f'Read the full role before starting: `{display(role["path"])}`', 1)
     return text
 
 
@@ -689,6 +723,13 @@ def hook_mode() -> int:
     if not cwd.is_dir():
         cwd = ROOT
 
+    # Score the checkpoint, never the surrounding examples, coordination tools or prior notes.
+    assigned = os.environ.get("AUTOLOOP_CHECKPOINT", "")
+    delivery = bool(CARD_KEY and CARD_KEY.fullmatch(assigned) and os.environ.get("AUTOLOOP_DELIVERY") == "1")
+    if delivery:
+        header = f"## The work now\n\n`{assigned}`"
+        if header in prompt:
+            prompt = (header + prompt.partition(header)[2].partition("\n## This session\n")[0]).strip()
     lexicon = load_lexicon()
     dir_ = directives(prompt, lexicon)
     if dir_["skip"] or not prompt or prompt.startswith("/") or prompt.startswith("!"):
@@ -715,8 +756,11 @@ def hook_mode() -> int:
         return 0
 
     r["card"] = card
+    r["delivery"] = delivery and bool(card)
     who = f"card:{card}" if card else r["role"]["id"]
     fingerprint = f"{who}|{','.join(sorted(m['id'] for m in r['mods']))}"
+    if delivery:
+        fingerprint = "delivery:" + fingerprint
     path = state_path(session)
     previous = read_json(path, {})
     same = isinstance(previous, dict) and previous.get("fingerprint") == fingerprint \

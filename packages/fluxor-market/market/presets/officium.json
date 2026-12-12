@@ -2,9 +2,9 @@
   "$schema": "../../schemas/preset.schema.json",
   "id": "officium",
   "kind": "preset",
-  "version": "1.5.0",
+  "version": "1.11.0",
   "title": "Officium backlog",
-  "description": "Lets your agent work your Officium board: the backlog skill (how to pick, work and close a card), the autoloop skill (several agents at once), a reminder of the session order at start, the hooks that keep Officium's view of the agent live (heartbeat, session, status line, attention), and a check that keeps a card with temporary code references out of review.",
+  "description": "Work an Officium board with the backlog skill and autoloop. Session hooks report activity and prompt the next step. Review hooks check temporary references, merge compatibility and the evidence for reported test runs.",
   "tags": [
     "officium",
     "backlog",
@@ -16,7 +16,7 @@
       "params": {
         "provider": "officium",
         "mcpServer": "officium",
-        "mcpUrl": "https://javadaba.com/api/officium/mcp",
+        "apiUrl": "https://javadaba.com/api",
         "boardUrl": "https://javadaba.com/officium/app",
         "project": {
           "id": "{{OFFICIUM_PROJECT_ID}}"
@@ -24,7 +24,19 @@
       }
     },
     {
-      "key": "autoloop"
+      "key": "autoloop",
+      "params": {
+        "slots": 2,
+        "targetTemplate": "feat/cb-{projectTag}-sprint-{sprint}",
+        "remoteSwitch": { "command": "node .harness/skills/backlog/scripts/officium-autoloop.mjs" },
+        "pickRun": {
+          "command": "node .harness/skills/backlog/scripts/officium-next-run.mjs",
+          "releaseCommand": "node .harness/skills/backlog/scripts/officium-claim.mjs release"
+        },
+        "usageRecovery": { "command": "node .harness/skills/backlog/scripts/officium-usage.mjs" },
+        "microSweep": { "checkpoints": 3, "tokens": 60000 },
+        "doneCheck": { "command": "node .harness/skills/backlog/scripts/officium-done-check.mjs" }
+      }
     },
     {
       "key": "backlog-session-start"
@@ -43,6 +55,12 @@
     },
     {
       "key": "officium-heartbeat-done-stop"
+    },
+    {
+      "key": "officium-usage"
+    },
+    {
+      "key": "officium-usage-midrun"
     },
     {
       "key": "officium-session"
@@ -64,6 +82,18 @@
     },
     {
       "key": "officium-temporary-refs"
+    },
+    {
+      "key": "officium-refactor-tests"
+    },
+    {
+      "key": "officium-integration-gate"
+    },
+    {
+      "key": "officium-claims-check"
+    },
+    {
+      "key": "officium-micro-sweep"
     }
   ],
   "precedenceTemplates": [

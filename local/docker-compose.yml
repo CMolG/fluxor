@@ -1,0 +1,90 @@
+# Officium Local and Fluxor Local together: one PostgreSQL holding two databases, three services.
+#   docker compose --env-file .env up -d     (setup writes the .env next to this file)
+#   board:  http://127.0.0.1:3190            Officium MCP: http://127.0.0.1:8190/officium/mcp
+#   Fluxor MCP: http://127.0.0.1:18191/api/fluxor/mcp
+# The project name and the volumes are its own: it never touches the per-product composes' data.
+name: javadaba-local
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: officium
+      POSTGRES_USER: local
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:-local}
+    volumes:
+      - local-db:/var/lib/postgresql/data
+    # Not published: the two APIs reach it on the compose network, so no host port can clash.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U local -d officium"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Creates the Fluxor database when it is missing. Idempotent, and it works on an existing volume,
+  # which an initdb.d script would not. Each product keeps its own Liquibase changelog table.
+  db-init:
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      PGPASSWORD: ${LOCAL_DB_PASSWORD:-local}
+    # \gexec is a psql meta-command: it only works on stdin, never inside -c.
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        echo "SELECT 'CREATE DATABASE fluxor' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'fluxor') \\gexec" | psql -v ON_ERROR_STOP=1 -h db -U local -d officium
+
+  officium-api:
+    image: ghcr.io/cmolg/officium-api:${LOCAL_VERSION:-0.1.1}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      OFFICIUM_DB_URL: jdbc:postgresql://db:5432/officium
+      OFFICIUM_DB_USER: local
+      OFFICIUM_DB_PASSWORD: ${LOCAL_DB_PASSWORD:-local}
+      OFFICIUM_LOCAL_TOKEN: ${OFFICIUM_LOCAL_TOKEN:-}
+      OFFICIUM_LOCAL_OWNER_NAME: ${OFFICIUM_LOCAL_OWNER_NAME:-Local owner}
+      OFFICIUM_PUBLIC_API_URL: ${OFFICIUM_PUBLIC_API_URL:-http://127.0.0.1:${OFFICIUM_API_PORT:-8190}}
+    volumes:
+      - local-secrets:/var/lib/officium
+    ports:
+      - "127.0.0.1:${OFFICIUM_API_PORT:-8190}:8080"
+
+  officium-web:
+    image: ghcr.io/cmolg/officium-web:${LOCAL_VERSION:-0.1.1}
+    depends_on:
+      - officium-api
+    environment:
+      OFFICIUM_API_URL: http://officium-api:8080
+      OFFICIUM_PUBLIC_API_URL: ${OFFICIUM_PUBLIC_API_URL:-http://127.0.0.1:${OFFICIUM_API_PORT:-8190}}
+      OFFICIUM_LOCAL_TOKEN: ${OFFICIUM_LOCAL_TOKEN:-}
+    ports:
+      - "127.0.0.1:${OFFICIUM_WEB_PORT:-3190}:3000"
+
+  fluxor-api:
+    image: ghcr.io/cmolg/fluxor-api:${LOCAL_VERSION:-0.1.1}
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      FLUXOR_DB_URL: jdbc:postgresql://db:5432/fluxor
+      FLUXOR_DB_USER: local
+      FLUXOR_DB_PASSWORD: ${LOCAL_DB_PASSWORD:-local}
+      FLUXOR_LOCAL_TOKEN: ${FLUXOR_LOCAL_TOKEN:-}
+      FLUXOR_LOCAL_ENROLLMENT_CODE: ${FLUXOR_LOCAL_ENROLLMENT_CODE:-}
+      FLUXOR_LOCAL_PUBLIC_URL: ${FLUXOR_LOCAL_PUBLIC_URL:-http://127.0.0.1:${FLUXOR_API_PORT:-18191}/api}
+    ports:
+      - "127.0.0.1:${FLUXOR_API_PORT:-18191}:18191"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/18191 && printf \"GET /q/health/ready HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q UP <&3'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  local-db:
+  local-secrets:

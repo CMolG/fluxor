@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,7 @@ import motor  # noqa: E402
 class BoardRoles(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.saved = motor.load_catalog, motor.load_lexicon
         self.roles = [
             self.role("backend-engineer", "Designs server logic.", ["server"]),
@@ -60,12 +62,48 @@ class BoardRoles(unittest.TestCase):
         self.assertEqual([s["id"] for s in got["steps"]], ["review-diff"])
 
 
+class StopwordsScoreOnBothSides(unittest.TestCase):
+    """A card's function words are not evidence: `for` inside `platform` scored a point (JAVA-2133)."""
+
+    STOP = frozenset({"for", "the", "and"})
+
+    def test_a_card_of_only_stopwords_scores_nothing(self):
+        for text, token in (("for the", "platform"), ("the and", "aesthetics"), ("and for", "understanding")):
+            self.assertEqual(motor.score(text, {token}, self.STOP), 0)
+            self.assertGreater(motor.score(text, {token}), 0)
+
+    def test_a_real_word_still_scores(self):
+        self.assertEqual(motor.score("for the product", {"product"}, self.STOP), 3)  # exact +2, substring +1
+
+    def test_a_selling_prompt_mounts_product_analyst(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        saved = motor.load_catalog, motor.load_lexicon
+
+        def role(id_, description, tags):
+            path = tmp / f"{id_}.md"
+            path.write_text(f"# {id_}\n\n{description}\n", encoding="utf-8")
+            return {"id": id_, "description": description, "tags": tags, "domains": [], "incompatible": [],
+                    "exclusive_group": None, "runtime": None, "path": path, "order": 0}
+
+        roles = [role("designer", "Leaves nothing for the implementer in the design system.", ["interactive"]),
+                 role("product-analyst", "Measures product value.", ["interactive"])]
+        motor.load_catalog = lambda: {"roles": roles, "mods": [], "steps": []}
+        motor.load_lexicon = lambda: {"stopwords": ["for", "the", "and", "system"]}
+        try:
+            got = motor.resolve("plan how to sell the platform product", tmp)["role"]["id"]
+        finally:
+            motor.load_catalog, motor.load_lexicon = saved
+        self.assertEqual(got, "product-analyst")
+
+
 class FlowMods(unittest.TestCase):
     """A mod tagged `flow` belongs to a flow: wording never preselects it, and it never lowers the
     threshold an ordinary mod must clear (the failure `never_auto` had). @mod: still attaches it."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.saved = motor.load_catalog, motor.load_lexicon
         self.roles = [self.role("copywriter", "Writes landing page copy.", ["copy"])]
         self.mods = [
@@ -102,6 +140,21 @@ class FlowMods(unittest.TestCase):
         self.assertEqual(self.mods_of("rewrite the landing hero copy @mod:hero-copy-flow"),
                          ["hero-copy-flow", "hero-copy-ordinary"])
 
+    def test_delivery_keeps_explicit_mod_body_and_defers_only_automatic_text(self):
+        r = motor.resolve("rewrite the landing hero copy @mod:HERO-COPY-FLOW", self.tmp)
+        r.update(card="PROJ-42", delivery=True)
+        out = motor.render(r, True)
+        self.assertIn("Rewrites the landing hero copy", out)
+        self.assertNotIn("Keeps the landing hero copy short", out)
+        self.assertIn("hero-copy-ordinary.md", out)
+
+    def test_the_phase_exclusions_go_last_even_over_a_directive(self):
+        # card://JAVA-2611: the loop's AUTOLOOP_EXCLUDED_MODS beats wording and an explicit @mod: alike.
+        with mock.patch.dict("os.environ", {"AUTOLOOP_EXCLUDED_MODS": "hero-copy-flow, hero-copy-ordinary"}):
+            self.assertEqual(self.mods_of("rewrite the landing hero copy @mod:hero-copy-flow"), [])
+        with mock.patch.dict("os.environ", {"AUTOLOOP_EXCLUDED_MODS": ""}):
+            self.assertEqual(self.mods_of("rewrite the landing hero copy"), ["hero-copy-ordinary"])
+
 
 class CardDrivenRoles(unittest.TestCase):
     """A prompt about a board card takes its role from the card, never from its wording
@@ -109,6 +162,7 @@ class CardDrivenRoles(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         role = self.tmp / "backend-engineer.md"
         role.write_text("# backend-engineer\n\nDesigns server logic.\n", encoding="utf-8")
         catalog = {"roles": [{"id": "backend-engineer", "description": "Designs server logic and java apis.",
@@ -136,6 +190,32 @@ class CardDrivenRoles(unittest.TestCase):
             motor.hook_mode()
             return out.getvalue()
 
+    def test_a_verified_checkpoint_beats_examples_and_previous_work(self):
+        with mock.patch.dict(motor.os.environ, {"AUTOLOOP_CHECKPOINT": "PROJ-42"}):
+            self.assertIn('card="PROJ-42"', self.hook("Example PROJ-12. Past PROJ-9. Checkpoint PROJ-42."))
+            self.assertIn('id="backend-engineer"', self.hook("@role:backend-engineer work on PROJ-42"))
+        with mock.patch.dict(motor.os.environ, {"AUTOLOOP_CHECKPOINT": "INVALID-123"}):
+            self.assertIn('card="PROJ-12"', self.hook("work PROJ-12"))
+
+    def test_delivery_opens_and_closes_its_assigned_role_once(self):
+        with mock.patch.dict(motor.os.environ, {"AUTOLOOP_CHECKPOINT": "PROJ-42", "AUTOLOOP_DELIVERY": "1"}):
+            out = self.hook("Build PROJ-42 with the assigned role")
+        self.assertEqual(out.count('<role source="card" card="PROJ-42">'), 1)
+        self.assertEqual(out.count("</role>"), 1)
+
+    def test_budget_keeps_whole_mod_references_and_runtime_limits(self):
+        path = self.tmp / "guard.md"
+        path.write_text("LONG BODY " * 5000)
+        r = motor.resolve("design java server", self.tmp)
+        r["mods"] = [{"id": "guard", "path": path, "runtime": {"blockTools": ["Write"]}}]
+        out = motor.render(r, True)
+        self.assertIn("guard.md", out)
+        self.assertIn("Write", out)
+        self.assertIn("</mod>", out)
+        self.assertNotIn("LONG BODY", out)
+        self.assertIn("</constraints>", out)
+        self.assertLessEqual(len(out), motor.BUDGET)
+
     def test_a_card_key_mounts_the_card_role_even_for_a_short_prompt(self):
         out = self.hook("work PROJ-12")
         self.assertIn('<role source="card" card="PROJ-12">', out)
@@ -159,6 +239,7 @@ class WorkflowAuthor(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.saved = motor.load_catalog, motor.load_lexicon
 
     def tearDown(self):

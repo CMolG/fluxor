@@ -2,7 +2,7 @@
   "$schema": "../../schemas/hook.schema.json",
   "id": "officium-temporary-refs",
   "kind": "hook",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Refuses an agent's move of an Officium card to review while the card still has card://<KEY> [temporary] references in the code.",
   "tags": [
     "officium",

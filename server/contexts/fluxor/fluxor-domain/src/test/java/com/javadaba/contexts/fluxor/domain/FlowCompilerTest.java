@@ -155,6 +155,82 @@ class FlowCompilerTest {
     }
 
     @Test
+    void aVerdictLoopCompilesItsExitAfterTheCapAndOmitsABlankRubric() {
+        Map<String, Object> exitLoop = loop("l", "c", "a", 5);
+        exitLoop.put("exit", new LinkedHashMap<>(Map.of("evaluatorStepId", "b", "verdict", " PASS ", "rubric", " ")));
+        Map<String, Object> definition = compile(canvas(
+                List.of(step("a", "A", "", "a"), step("b", "B", "", "b"), step("c", "C", "", "c")),
+                List.of(edge("1", "a", "b", "link"), edge("2", "b", "c", "link"), exitLoop))).definition();
+
+        assertThat(loops(definition).get(0).keySet()).containsExactly("id", "sourceStepId", "targetStepId",
+                "maxIterations", "exit");
+        assertThat(loops(definition).get(0).get("exit")).isEqualTo(Map.of("evaluatorStepId", "b", "verdict", "PASS"));
+
+        exitLoop.put("exit", Map.of("evaluatorStepId", "b", "verdict", "PASS", "rubric", "8 of 10"));
+        assertThat(loops(compile(canvas(
+                List.of(step("a", "A", "", "a"), step("b", "B", "", "b"), step("c", "C", "", "c")),
+                List.of(edge("1", "a", "b", "link"), edge("2", "b", "c", "link"), exitLoop))).definition()).get(0)
+                .get("exit")).isEqualTo(Map.of("evaluatorStepId", "b", "verdict", "PASS", "rubric", "8 of 10"));
+    }
+
+    @Test
+    void aCountLoopCompilesWithNoExitKey() {
+        Map<String, Object> definition = compile(canvas(
+                List.of(step("a", "A", "", "a"), step("b", "B", "", "b")),
+                List.of(edge("1", "a", "b", "link"), loop("l", "b", "a", 3)))).definition();
+
+        assertThat(loops(definition)).containsExactly(
+                Map.of("id", "l", "sourceStepId", "b", "targetStepId", "a", "maxIterations", 3));
+    }
+
+    @Test
+    void anEvaluatorsAtEitherEndOfTheLoopOrMidBodyIsInTheBody() {
+        for (String evaluator : List.of("a", "b", "c")) {
+            Map<String, Object> exitLoop = loop("l", "c", "a", 3);
+            exitLoop.put("exit", Map.of("evaluatorStepId", evaluator, "verdict", "PASS"));
+            assertThat(compile(canvas(
+                    List.of(step("a", "A", "", "a"), step("b", "B", "", "b"), step("c", "C", "", "c")),
+                    List.of(edge("1", "a", "b", "link"), edge("2", "b", "c", "link"), exitLoop))).problems())
+                    .isEmpty();
+        }
+    }
+
+    @Test
+    void anEvaluatorOutsideTheBodyOrDeletedOrABadVerdictIsAProblemAndNoDefinition() {
+        List<Map<String, Object>> steps = List.of(step("a", "Draft", "", "a"), step("b", "Review", "", "b"),
+                step("c", "Ship", "", "c"));
+        for (Map<String, Object> exit : List.of(Map.<String, Object>of("evaluatorStepId", "c", "verdict", "PASS"),
+                Map.<String, Object>of("evaluatorStepId", "gone", "verdict", "PASS"),
+                Map.<String, Object>of("evaluatorStepId", "b", "verdict", "  "),
+                Map.<String, Object>of("evaluatorStepId", "b", "verdict", "x".repeat(65)))) {
+            Map<String, Object> exitLoop = loop("l", "b", "a", 3);
+            exitLoop.put("exit", exit);
+            FlowCompiler.Compiled compiled = compile(canvas(steps,
+                    List.of(edge("1", "a", "b", "link"), edge("2", "b", "c", "link"), exitLoop)));
+            assertThat(compiled.definition()).isNull();
+            assertThat(compiled.problems()).hasSize(1);
+        }
+        Map<String, Object> exitLoop = loop("l", "b", "a", 3);
+        exitLoop.put("exit", Map.of("evaluatorStepId", "c", "verdict", "PASS"));
+        assertThat(compile(canvas(steps, List.of(edge("1", "a", "b", "link"), edge("2", "b", "c", "link"), exitLoop)))
+                .problems()).containsExactly("The loop from \"Review\" back to \"Draft\" ends on a verdict from "
+                        + "\"Ship\", which it does not repeat: pick a step between them.");
+    }
+
+    @Test
+    void aMalformedExitOrOneOnALinkIsRefusedAsAnInvalidCanvas() {
+        Map<String, Object> badLoop = loop("l", "b", "a", 3);
+        badLoop.put("exit", "PASS");
+        assertThatThrownBy(() -> compile(canvas(List.of(step("a", "A", "", "a"), step("b", "B", "", "b")),
+                List.of(edge("1", "a", "b", "link"), badLoop)))).isInstanceOf(FluxorException.class);
+
+        Map<String, Object> link = edge("1", "a", "b", "link");
+        link.put("exit", Map.of("evaluatorStepId", "a", "verdict", "PASS"));
+        assertThatThrownBy(() -> compile(canvas(List.of(step("a", "A", "", "a"), step("b", "B", "", "b")),
+                List.of(link)))).isInstanceOf(FluxorException.class);
+    }
+
+    @Test
     void theFlowsModeDescriptionAndMetaCarryOver() {
         Map<String, Object> drawn = canvas(List.of(step("a", "A", "", "a")), List.of());
         drawn.put("contextMode", "feedback");

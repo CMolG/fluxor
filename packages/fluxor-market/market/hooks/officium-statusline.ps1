@@ -88,8 +88,13 @@ function Send-Telemetry([string]$Sess, [int]$Delay) {
   }
   if (-not $json) { return }
   $api = [string]$env:OFFICIUM_API_URL
-  if (-not $api) { $api = '{{OFFICIUM_API}}' }
-  if ($api.StartsWith('{{')) { $api = 'https://javadaba.com/api' }
+  if (-not $api) {   # apiUrl in <harness>/config/backlog.json, else production
+    $h = $env:HARNESS_DIR
+    if (-not $h) { $root = $env:CLAUDE_PROJECT_DIR; if (-not $root) { $root = (git rev-parse --show-toplevel 2>$null); if (-not $root) { $root = (Get-Location).Path } }; $h = Join-Path $root '.harness' }
+    $cfg = Join-Path $h 'config/backlog.json'
+    if (Test-Path $cfg) { try { $api = [string](Get-Content -Raw $cfg | ConvertFrom-Json).apiUrl } catch { $api = '' } }
+  }
+  if ($api -notmatch '^https?://[^\s''"\\]+$') { $api = 'https://javadaba.com/api' }
   Invoke-WebRequest -UseBasicParsing -Method Put -Uri "$($api.TrimEnd('/'))/officium/v1/sessions/$Sess/telemetry" -TimeoutSec 3 `
     -Headers @{ Authorization = "Bearer $(Read-Token)" } -ContentType 'application/json; charset=utf-8' `
     -Body ([Text.Encoding]::UTF8.GetBytes($json.Trim())) | Out-Null
@@ -104,6 +109,28 @@ $in = $null
 try { $in = [Console]::In.ReadToEnd() | ConvertFrom-Json } catch { }
 $telemetry = Get-Telemetry $in
 [Console]::Out.WriteLine((Get-Bar $telemetry))
+
+# card://JAVA-1845: one line per change of the plan's quota readings, for the usage hook to send with the
+# session. No token needed, so loop windows log too.
+try {
+  $qs = [string]$in.session_id
+  $qv = 'fiveHourUsedPercent', 'fiveHourResetsAt', 'sevenDayUsedPercent', 'sevenDayResetsAt' | ForEach-Object { $telemetry[$_] }
+  if ($qs -match '^[A-Za-z0-9_-]{1,128}$' -and ($qv | Where-Object { $null -ne $_ })) {
+    $qroot = if ($env:XDG_RUNTIME_DIR) { $env:XDG_RUNTIME_DIR } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.cache' }
+    $qdir = if ($env:OFFICIUM_QUOTA_DIR) { $env:OFFICIUM_QUOTA_DIR } else { Join-Path $qroot 'officium/quota' }
+    [void](New-Item -ItemType Directory -Force -Path $qdir)
+    $qpair = ($qv | ForEach-Object { "$_" }) -join '|'
+    $qlast = Join-Path $qdir "$qs.last"
+    if ((Get-Content -LiteralPath $qlast -Raw -ErrorAction SilentlyContinue) -ne $qpair) {
+      $qfile = Join-Path $qdir "$qs.jsonl"
+      $qline = [ordered]@{ at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'); fiveHour = $qv[0]; fiveHourResetsAt = $qv[1]; sevenDay = $qv[2]; sevenDayResetsAt = $qv[3] } | ConvertTo-Json -Compress
+      Add-Content -LiteralPath $qfile -Value $qline
+      Set-Content -LiteralPath $qlast -Value $qpair -NoNewline
+      $qlines = @(Get-Content -LiteralPath $qfile)
+      if ($qlines.Count -gt 200) { Set-Content -LiteralPath $qfile -Value ($qlines | Select-Object -Last 200) }
+    }
+  }
+} catch { }
 
 if ($env:AUTOLOOP_SLOT -or $env:OFFICIUM_SESSIONS -eq '0') { exit 0 }
 $sess = [string]$in.session_id

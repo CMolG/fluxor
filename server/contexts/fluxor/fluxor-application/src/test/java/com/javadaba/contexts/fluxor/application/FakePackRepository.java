@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -42,6 +43,14 @@ final class FakePackRepository implements PackRepository {
     public void deleteRole(UUID accountId, String role) {
         packs.values().stream().filter(p -> p.accountId().equals(accountId) && p.role().equals(role))
                 .map(Pack::packId).toList().forEach(id -> delete(accountId, id));
+    }
+
+    @Override
+    public Optional<String> findFile(UUID accountId, String role, String packId, String statementVersion, String path) {
+        return Optional.ofNullable(packs.get(key(accountId, packId)))
+                .filter(pack -> pack.role().equals(role) && pack.statementVersion().equals(statementVersion))
+                .flatMap(pack -> pack.files().stream().filter(file -> file.path().equals(path)).findFirst())
+                .map(Pack.File::content);
     }
 
     @Override

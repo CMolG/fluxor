@@ -1,0 +1,71 @@
+{
+  "version": "2",
+  "format": "fluxor-flow",
+  "id": "routed",
+  "name": "Routed request",
+  "rootStepId": "classify",
+  "steps": [
+    {
+      "id": "classify",
+      "type": "router",
+      "prompt": "Label the request.",
+      "dependsOn": [],
+      "tools": [],
+      "route": {
+        "branches": [
+          {
+            "key": "other",
+            "stepId": "answer"
+          },
+          {
+            "key": "bug",
+            "stepId": "fix"
+          },
+          {
+            "key": "feature",
+            "stepId": "spec"
+          }
+        ],
+        "default": "other"
+      }
+    },
+    {
+      "id": "answer",
+      "type": "llm_call",
+      "prompt": "Answer it.",
+      "dependsOn": [
+        "classify"
+      ],
+      "tools": []
+    },
+    {
+      "id": "fix",
+      "type": "llm_call",
+      "prompt": "Fix it.",
+      "dependsOn": [
+        "classify"
+      ],
+      "tools": []
+    },
+    {
+      "id": "spec",
+      "type": "llm_call",
+      "prompt": "Write a spec.",
+      "dependsOn": [
+        "classify"
+      ],
+      "tools": []
+    },
+    {
+      "id": "reply",
+      "type": "llm_call",
+      "prompt": "Reply.",
+      "dependsOn": [
+        "answer",
+        "fix",
+        "spec"
+      ],
+      "tools": []
+    }
+  ]
+}

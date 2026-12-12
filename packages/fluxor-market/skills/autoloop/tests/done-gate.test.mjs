@@ -27,6 +27,24 @@ test('a closed unit, no held card, no configured check or a forced exit lets it 
   assert.equal(none.asked.length + forced.asked.length, 0);
 });
 
+test('a forced environment exit is asked, and refused while the unit is open; run-killed and context are not asked', () => {
+  const worker = h({ open: true, key: 'JAVA-1896', reason: 'JAVA-1954 is the checkpoint the sweep builds now' });
+  assert.match(gate(worker, ['JAVA-1896'], 'environment').refused, /cards\.requestHuman.*`environment` only once that wall is raised/s);
+  assert.deepEqual(gate(worker, ['JAVA-1896'], 'run-killed'), {});
+  assert.deepEqual(gate(worker, ['JAVA-1896'], 'context'), {});
+  assert.equal(worker.asked.length, 1);
+});
+
+test('a session that claimed nothing answers for its pick; with neither, nothing is asked', () => {
+  const worker = h({ open: true, key: 'JAVA-1896', reason: 'JAVA-1954 is the checkpoint the sweep builds now' });
+  assert.match(gate(worker, [], undefined, 'JAVA-1896').refused, /^You were handed JAVA-1896 and claimed nothing/);
+  assert.deepEqual(worker.asked, [{ command: 'check', env: { AUTOLOOP_CARD: 'JAVA-1896' } }]);
+  assert.deepEqual(gate(h({ open: false }), [], undefined, 'JAVA-1896'), {});
+  const none = h({ open: true });
+  assert.deepEqual(gate(none, [], undefined, null), {});
+  assert.equal(none.asked.length, 0);
+});
+
 test('a check that cannot answer warns and lets the done through', () => {
   assert.match(gate(h(null), ['PROJ-1']).warning, /could not answer/);
   assert.match(gate(h({ open: null, reason: 'network error' }), ['PROJ-1']).warning, /could not answer/);

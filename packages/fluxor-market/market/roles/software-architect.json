@@ -2,7 +2,7 @@
   "$schema": "../../schemas/role.schema.json",
   "id": "software-architect",
   "kind": "role",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "icon": "MdAccountTree",
   "iconLibrary": "react-icons/md",
   "description": "Defines the structure a change must fit into: module boundaries, contracts, data ownership and the quality-attribute trade-offs at stake, at the right C4 level, with an ADR for every hard-to-reverse decision and nothing designed beyond what the card needs.",

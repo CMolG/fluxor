@@ -1,186 +1,118 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
-    <img alt="Fluxor: the harness your AI agents work with" src=".github/assets/banner-light.svg" width="100%">
-  </picture>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.png">
+  <img src=".github/assets/banner-light.png" alt="Fluxor. The harness your AI agents work with." width="100%">
+</picture>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Elastic 2.0" src="https://img.shields.io/badge/license-Elastic%202.0-6B5D3E?style=flat-square"></a>
-  <img alt="MCP server" src="https://img.shields.io/badge/MCP-server-6B5D3E?style=flat-square">
-  <img alt="For Claude Code and Codex" src="https://img.shields.io/badge/for-Claude%20Code%20%C2%B7%20Codex-0D1117?style=flat-square">
-  <img alt="Runs with Docker Compose" src="https://img.shields.io/badge/runs%20with-docker%20compose-0D1117?style=flat-square&logo=docker&logoColor=white">
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#compare-two-profiles">Compare profiles</a> ·
+  <a href="#product-tour">Product tour</a> ·
+  <a href="#local-or-cloud">Local or Cloud</a> ·
+  <a href="https://javadaba.com/fluxor/app">Open Fluxor ↗</a>
 </p>
 
-<p align="center">
-  <a href="#quick-start"><b>Quick start</b></a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#autoloop-several-agents-one-backlog">autoloop</a> ·
-  <a href="#the-catalog">The catalog</a> ·
-  <a href="https://javadaba.com/catalogue/fluxor"><b>Fluxor Cloud</b></a>
-</p>
+**Which instructions actually help your agent?** Save a set of roles, rules, skills and hooks as a project harness. Change one piece, try the same task again and keep the configuration that produces better work.
 
-An agent is only as good as the harness around it: what it knows about your project, the skills it
-can load, and the checks that stop it before it breaks something. Most teams keep that harness as a
-pile of prompt files copied between repositories, and each copy drifts on its own.
+![Fluxor Local selects two skills, pulls the harness, publishes a private skill and syncs revision two](.github/assets/sync.gif)
 
-**Fluxor keeps the harness as versioned items** (rules, skills, hooks and files), assembles the
-right set for each project, and installs it into any repository with one command. Change an item
-once, and every repository that uses it gets the change on its next `pull`.
-
-This repository is **Fluxor Local**: free and self-hosted, running on your machine with Docker.
-**[Fluxor Cloud](https://javadaba.com/catalogue/fluxor)** keeps every machine and every teammate on
-the same harness.
+*One run of the [Local smoke test](scripts/smoke.sh), with commands shortened. The first pull installed two skills. Adding a third downloaded one new file.*
 
 ## Quick start
 
-You need Docker and Python 3.
+**Fluxor Local** runs the catalog, MCP server and sync API on your machine. Use Git and Docker Compose v2 to build the current source. The sync client uses Python 3.
 
 ```sh
-git clone https://github.com/CMolG/fluxor.git && cd fluxor
+git clone https://github.com/CMolG/fluxor.git
+cd fluxor
 docker compose up -d --build
-claude mcp add --transport http fluxor http://127.0.0.1:18191/api/fluxor/mcp
 ```
 
-Ask your agent to *"create a Fluxor harness project with the atoms and review-harness skills"*, or to
-run `harness.bootstrap`, which answers with the exact commands for your repository. By hand:
+Connect an HTTP MCP client to `http://127.0.0.1:18191/api/fluxor/mcp`. For Codex, run
 
 ```sh
-cd /path/to/your/repo && mkdir -p .harness/bin
-curl -fsS http://127.0.0.1:18191/api/fluxor/v1/writer/fluxor-sync.py -o .harness/bin/fluxor-sync.py
-python3 .harness/bin/fluxor-sync.py init --server http://127.0.0.1:18191/api --enroll local --project <project-id>
+codex mcp add fluxor-local --url http://127.0.0.1:18191/api/fluxor/mcp
 ```
 
-This is what that looks like (real output; machine name and paths shortened):
+Open your working repository in a new agent session and ask it to do this.
 
-```console
-$ python3 .harness/bin/fluxor-sync.py init --server http://127.0.0.1:18191/api --enroll local --project 187ee517-... --storage local
-fluxor-sync: enrolled as fluxor-sync on my-laptop on http://127.0.0.1:18191/api; the token is in ~/.config/fluxor/device-tokens.json
-fluxor-sync: revision 1: 19 file(s) written, 0 removed, 12 downloaded
+> Create a harness project called Website. Add the atoms and review-harness skills. Use harness.bootstrap to show me the setup commands for this repository.
 
-$ python3 .harness/bin/fluxor-sync.py status
-project: 187ee517-...
-server: http://127.0.0.1:18191/api
-installed: revision 1, 18 file(s)
-remote: up to date
+Run the returned commands in your project. Look in `.harness/skills/` for the two skills. To see the installed revision and pull later changes, run
+
+```sh
+python3 .harness/bin/fluxor-sync.py status
+python3 .harness/bin/fluxor-sync.py pull
 ```
 
-From then on `fluxor-sync pull` brings the repository up to date, and `fluxor-sync item publish`
-turns a folder of yours into an item you can select into any project.
+The default enrollment code is `local` on loopback. Set `FLUXOR_LOCAL_TOKEN` before starting Compose to require a bearer token for MCP and use that token for enrollment. Review hooks on each machine with `fluxor-sync approve` before allowing them to run.
 
-> Hooks run code on your machine, so `fluxor-sync` never wires one without your consent
-> (`fluxor-sync approve`). Everything listens on `127.0.0.1`; set `FLUXOR_LOCAL_TOKEN` to require a
-> token, which then also becomes the enrollment code.
+<details>
+<summary>Install both products from a published release</summary>
 
-## How it works
+Use these commands **only when the [latest release](https://github.com/CMolG/fluxor/releases) lists the installers** and both products have matching container images. To try the current source, use Quick start above.
 
-```mermaid
-flowchart LR
-  subgraph fluxor ["Fluxor"]
-    catalog["Catalog<br/>skills · roles · mods · hooks"]
-    yours["Your own items"]
-    project["Harness project<br/>the items one repo uses"]
-    catalog --> project
-    yours --> project
-  end
-  project -- "fluxor-sync pull" --> repo
-  subgraph repo ["your-repo/"]
-    harness[".harness/<br/>rules, skills, market"]
-    claude[".claude/ · .codex/<br/>hook wiring"]
-    agentsmd["AGENTS.md"]
-  end
-  repo --> agent(["Claude Code, Codex..."])
+The installer needs Docker Compose v2 and Python 3. Review the [shell script](local/install.sh) or [PowerShell script](local/install.ps1) first. Setup shows the changes to your repository and MCP configuration before asking for permission.
+
+```sh
+curl -fsSL https://github.com/CMolG/fluxor/releases/latest/download/install.sh | sh
 ```
 
-- **Items, not copies.** Every skill, hook and file is one item with a content hash. A project is a
-  selection of items, and a pull is a snapshot of that selection: what changed is written, what was
-  dropped is removed, and your local edits are kept, never overwritten.
-- **Atoms for each task.** A deterministic engine (`market/motor.py`) mounts a role, its mods and
-  its steps for the prompt at hand, so the agent gets the instructions this task calls for instead
-  of all of them at once.
-- **One harness, every client.** The same items wire into Claude Code and Codex, and the harness
-  can live outside git when you want (`--storage local`).
-
-## autoloop: several agents, one backlog
-
-`autoloop` is a skill in the catalog. It runs N agent sessions in parallel, each on a different card
-in its own git worktree, all integrating into one control branch, while a supervisor clears each
-session's context between cards.
-
-```mermaid
-flowchart TB
-  backlog[("Officium backlog")]
-  supervisor{{"autoloop supervisor"}}
-  backlog -- "cards.next" --> supervisor
-  supervisor --> s1["slot 1<br/>worktree · card A"]
-  supervisor --> s2["slot 2<br/>worktree · card B"]
-  supervisor --> s3["slot 3<br/>worktree · card C"]
-  s1 --> control["control branch"]
-  s2 --> control
-  s3 --> control
-  control -- "reviewed, integrated" --> backlog
+```powershell
+irm https://github.com/CMolG/fluxor/releases/latest/download/install.ps1 | iex
 ```
 
-It works the backlog of **[Officium](https://github.com/CMolG/officium)**, the board you and your
-agents share.
+Run `python3 javadaba-local.pyz doctor` from `~/.javadaba-local` to check the installation. Hooks wait for separate approval. See the [installation transcript](local/INSTALL-TRANSCRIPT.md).
 
-## The catalog
+</details>
 
-The base catalog ships inside this repository (`packages/fluxor-market`) and is loaded into Fluxor
-Local on start: **49 roles, 58 mods, 11 steps and 13 flows** for the atoms engine, **13 hooks**,
-and these **15 skills**:
+## Compare two profiles
 
-| Skill | What it does |
+1. **Set a baseline.** Keep the same task, starting commit, tests and model. Save the harness revision with the result.
+2. **Change one instruction.** For example, give the reviewer a checklist for regressions. Keep the two configurations in separate harness projects so you can switch back.
+3. **Run both on clean checkouts.** Record the checks that pass, review findings, elapsed time and token usage from your agent. Repeat before choosing a default.
+
+The [catalog](packages/fluxor-market/) includes roles, modifiers, steps, flows, skills and hooks. A role sets the agent's job. A modifier adds a constraint. A skill supplies instructions when a task calls for them. A hook can run code on your machine.
+
+## Product tour
+
+The screenshots use sample projects. The web tools are part of **Fluxor Cloud**. The first row shows how the harness relates to a repository and to [Officium](https://github.com/CMolG/officium).
+
+| What the agent reads | Work in Officium |
 | --- | --- |
-| `atoms` | Shows, explains or changes the role, mods and steps mounted for a task. |
-| `autoloop` | Runs N agent sessions in parallel on the backlog, one worktree each. |
-| `backlog` | A session protocol for working a tracker over MCP without agents stepping on each other. |
-| `review-harness` | Checks that a harness is still wired and free of stale or broken references. |
-| `topology` | Derives a workspace's real package graph and checks its layering rules. |
-| `reduction` | A measure-first code-reduction campaign with 21 techniques for Java and React. |
-| `layout-discipline` | Builds and reviews UI so nothing collapses, overlaps or overflows at any width. |
-| `ui-fluidity-verification` | Frame, interaction and layout checks in real engines, with a statistical gate. |
-| `ux-psychology` | Designs and audits interfaces with cognitive psychology, and flags dark patterns. |
-| `landing-page-marketing` | Writes and audits landing pages that sell, checking every claim against facts. |
-| `traffic-to-funnel` | Turns analytics data into a diagnosis and one funnel per product. |
-| `product-hunt-launch-readiness` | Audits a product against Product Hunt's launch guide and builds the launch kit. |
-| `research-radar` | Finds potentially novel techniques in a codebase and checks them against the state of the art. |
-| `portfolio-positioning` | Turns a website into a hiring surface for its owner, page by page. |
-| `jira-agentic-requirements-pipeline` | A two-phase requirements pipeline connected to Jira. |
+| [![Startup context estimate and files loaded on demand](.github/assets/reads.png)](.github/assets/reads.png) | [![Officium board with two active agent tasks](.github/assets/autoloop.png)](.github/assets/autoloop.png) |
+| Inspect the actual files and estimated startup cost before pulling. | Use the optional autoloop skill to work from a project board. |
+| **Marketplace** | **Project harness** |
+| [![Code reviewer role open in the marketplace](.github/assets/market.png)](.github/assets/market.png) | [![A Website profile with a role, skill, directive and hook](.github/assets/harness.png)](.github/assets/harness.png) |
+| Inspect a role and fork it into your library. | Choose what belongs in this project and track its revision. |
+| **Flow designer** | **Step inspector** |
+| [![A router sends questions and feature requests to different steps](.github/assets/canvas.png)](.github/assets/canvas.png) | [![Instructions and route settings for the selected step](.github/assets/inspect.png)](.github/assets/inspect.png) |
+| Route questions to an answer and feature requests to a spec. | Review the instructions and inputs for one step. |
+
+Use the [web designer](https://javadaba.com/fluxor/app/flow) to import, edit and export flows. The [SDK and MCP page](https://javadaba.com/fluxor/sdk) explains the integration options and SDK availability.
 
 ## Local or Cloud
 
-| | Local | Cloud |
-| --- | :---: | :---: |
-| Harness projects, items, `fluxor-sync` pull and publish | ✓ | ✓ |
-| The base catalog and the atoms engine | ✓ | ✓ |
-| MCP server for agents | ✓ | ✓ |
-| autoloop and the Officium integration | ✓ | ✓ |
-| Runs on your machine, nothing leaves it | ✓ | |
-| One harness shared by a team, across every machine | | ✓ |
-| The community marketplace, beyond the base catalog | | ✓ |
-| Personal packs from the CEET interview (your working judgment as agents and skills) | | ✓ |
-| The Fluxor web app: flow designer and harness library | | ✓ |
-| Nothing to host or back up | | ✓ |
+| | Local | [Cloud](https://javadaba.com/fluxor) |
+| --- | --- | --- |
+| Harness projects, base catalog and sync | Included | Included |
+| Access | Local API, MCP and Python client | Hosted API, MCP, client and web app |
+| Sharing | Your own installation | Team harnesses and community marketplace |
+| Visual flow designer and harness previews | Web app required | Included |
 
-<p align="center"><a href="https://javadaba.com/catalogue/fluxor"><b>Try Fluxor Cloud →</b></a></p>
+## Connect Officium
 
-## Questions
+Fluxor controls how agents work. [Officium](https://github.com/CMolG/officium) tracks the project, acceptance criteria and review evidence. You can use either independently.
 
-**Is it free?** Yes. Fluxor Local is free to use, modify and self-host for your own work and your
-company's, under the Elastic License 2.0. The one thing it does not allow is offering Fluxor to
-others as a hosted service.
+With both Local services running on their default ports, create a board in Officium. Copy the project ID from the board URL. Ask your agent to run `harness.preset.apply` with the Fluxor project ID, its current `expectedRevision`, the key `officium` and the board's `officiumProjectId`. Pull the harness again.
 
-**Will it overwrite files I edited?** No. A pull keeps your local edits and tells you which ones it
-kept; `pull --force` is the only way to take Fluxor's version over yours.
+Check `.harness/config/backlog.json` for the board URL and project ID. The [autoloop skill](packages/fluxor-market/skills/autoloop/SKILL.md) describes the worker setup, worktrees and control branch. Starting a real loop uses the configured model provider.
 
-**Does it run hooks without asking?** No. A hook is wired only after you approve it, and a changed
-hook asks again.
+To exercise Local without a model, run `bash scripts/smoke.sh` from this clone. It creates a temporary Fluxor stack. If an Officium API is listening on port 8190, it also creates test data there and can run two simulated workers. Use a disposable board instance for that check.
 
 ## Background
 
 Fluxor carries the harness of FIERCE, a framework for software development where agents carry the
-implementation and a few experts hold the decisions:
+implementation and a few experts guide the work.
 
 > Molina Galindo, C. (2026). *FIERCE: Fast Implementation Ensuring Results by Capable Experts.*
 > [doi:10.5281/zenodo.23972303](https://doi.org/10.5281/zenodo.23972303)
@@ -193,9 +125,8 @@ implementation and a few experts hold the decisions:
 - `scripts/seed-catalog.mjs`: regenerates the server's catalog seed from the catalog.
 - `scripts/smoke.sh`: an end-to-end check, from `docker compose up` to a pulled harness.
 
-This repository is published from the private monorepo where Fluxor is developed. Issues are
-welcome; pull requests are ported by hand.
+See [CONTRIBUTING](CONTRIBUTING.md) to report an issue and [SECURITY](SECURITY.md) for private security reports.
 
 ## License
 
-[Elastic License 2.0](LICENSE). See [NOTICE](NOTICE).
+Fluxor Local is source-available under the [Elastic License 2.0](LICENSE). See [NOTICE](NOTICE).

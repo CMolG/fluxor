@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.javadaba.contexts.fluxor.domain.FluxorException;
 import com.javadaba.contexts.fluxor.domain.HarnessItemKind;
-import com.javadaba.contexts.fluxor.domain.InterviewConsent;
 import com.javadaba.contexts.fluxor.domain.Pack;
 import com.javadaba.contexts.fluxor.domain.ports.HarnessRepository;
 import com.javadaba.contexts.fluxor.domain.ports.InterviewRepository;
@@ -52,15 +51,17 @@ public class PackService {
     private final PackRepository packs;
     private final ObjectMapper objectMapper;
     private final Clock clock;
+    private final InterviewLegalService legal;
 
     @Inject
     public PackService(HarnessService harness, HarnessRepository catalog, InterviewRepository interviews,
-            PackRepository packs, ObjectMapper objectMapper) {
-        this(harness, catalog, interviews, packs, objectMapper, Clock.systemUTC());
+            PackRepository packs, ObjectMapper objectMapper, InterviewLegalService legal) {
+        this(harness, catalog, interviews, packs, objectMapper, Clock.systemUTC(), legal);
     }
 
     PackService(HarnessService harness, HarnessRepository catalog, InterviewRepository interviews, PackRepository packs,
-            ObjectMapper objectMapper, Clock clock) {
+            ObjectMapper objectMapper, Clock clock, InterviewLegalService legal) {
+        this.legal = legal;
         this.harness = harness;
         this.catalog = catalog;
         this.interviews = interviews;
@@ -88,10 +89,11 @@ public class PackService {
                     + "published; a simulated pack carries a third party's data", 422);
         }
         String role = role(manifest, packId);
+        String currentVersion = legal.statement().version();
         if (!(manifest.get("consent") instanceof Map<?, ?> consent)
-                || !InterviewConsent.STATEMENT_VERSION.equals(consent.get("statementVersion"))) {
+                || !currentVersion.equals(consent.get("statementVersion"))) {
             throw new FluxorException("pack_consent", "pack.json was made under another consent statement: Fluxor "
-                    + "keeps a pack only under " + InterviewConsent.STATEMENT_VERSION, 422);
+                    + "keeps a pack only under " + currentVersion, 422);
         }
         // Kept local, the pack ignores itself: without that file every synced copy could be committed.
         String ignore = uploaded.get(GITIGNORE);
@@ -100,15 +102,16 @@ public class PackService {
             throw invalid("a pack kept local (consent storage: local) is published with its .gitignore, which "
                     + "ignores everything (*)");
         }
-        if (interviews.findCurrentConsent(accountId, role).filter(InterviewConsent::admitsAnswers).isEmpty()) {
+        if (interviews.findCurrentConsent(accountId, role)
+                .filter(c -> c.endedAt() == null && currentVersion.equals(c.statementVersion())).isEmpty()) {
             throw new FluxorException("consent_required",
-                    "This account has no current " + InterviewConsent.STATEMENT_VERSION
+                    "This account has no current " + currentVersion
                             + " consent for " + role + " in Fluxor online",
                     409);
         }
         List<Pack.File> stored = files(manifest, uploaded);
         Pack pack = new Pack(UUID.randomUUID(), accountId, packId, role, string(manifest, "formVersion"),
-                string(manifest, "profileVersion"), InterviewConsent.STATEMENT_VERSION, Instant.now(clock), stored);
+                string(manifest, "profileVersion"), currentVersion, Instant.now(clock), stored);
         packs.publish(pack, projectId);
         return pack;
     }

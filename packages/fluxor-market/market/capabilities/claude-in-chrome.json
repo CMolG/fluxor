@@ -1,0 +1,59 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "claude-in-chrome",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Drives the user's Chrome or Edge browser from Claude Code, for pages a headless run cannot reach.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key",
+    "wsl"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli"
+    }
+  ],
+  "os": [
+    "macos",
+    "windows",
+    "linux"
+  ],
+  "roles": [
+    "qa-engineer",
+    "frontend-developer",
+    "ux-ui-designer"
+  ],
+  "toolTier": "write",
+  "useWhen": "A check needs a signed-in browser or a page that only the real browser renders.",
+  "avoidWhen": "The code runs under WSL, or a headless browser already answers the question.",
+  "approaches": [
+    {
+      "id": "browse",
+      "invoke": "claude --chrome",
+      "inputs": [
+        "the URL to open"
+      ],
+      "evidence": [
+        "a screenshot",
+        "the URL visited"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "step": "Install the Claude in Chrome extension in Chrome or Edge.",
+      "person": true
+    }
+  ],
+  "readiness": {
+    "check": "claude --chrome",
+    "expect": "the browser tools are listed"
+  },
+  "costClass": "session"
+}

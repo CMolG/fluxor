@@ -43,7 +43,7 @@ final class FluxorMcpItemWrites {
                 "body", JsonSchema.ordered("type", "string", "description", "The directive's Markdown."),
                 "activation", JsonSchema.ordered("type", "string", "enum", List.of("always", "on-demand")),
                 "exclusiveGroup", JsonSchema.ordered("type", "string", "description",
-                        "role for a role: a project carries one item of a group."));
+                        "role for a role. A group is exclusive where an item is mounted, not in a project: a project can carry many roles and a session mounts one at a time."));
     }
 
     private static SequencedMap<String, Object> sharingFields(Map<String, Object> base) {

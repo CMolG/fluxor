@@ -18,14 +18,18 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code sdk/conformance} goldens (copied byte-identical from {@code feat/cockpit}) is imported,
  * laid out as a canvas, sent through JSON the way the designer sends it, and compiled back to the
  * same document. Only the top-level {@code id} changes (it becomes the flow's), and a legacy
- * {@code format} tag comes back as {@code fluxor-flow}.
+ * {@code format} tag comes back as {@code fluxor-flow}. {@code verdict-loop} is Javadaba's own golden
+ * (JAVA-1451), not a fluxor-ide copy: a loop that ends on an evaluator's verdict.
+ * {@code gate} is Javadaba's own too (JAVA-1450), not a fluxor-ide copy: a human gate at version 2.
  */
+/** Routed is Javadaba's own golden (JAVA-1452), not a fluxor-ide copy. */
 class FlowRoundTripGoldenTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @ParameterizedTest
-    @ValueSource(strings = {"chain", "contract", "feedback-mode", "legacy-format", "loop"})
+    @ValueSource(strings = {"chain", "contract", "feedback-mode", "legacy-format", "loop", "verdict-loop", "gate",
+            "routed"})
     void aGoldenComesBackFromItsCanvasUnchanged(String golden) throws Exception {
         Map<String, Object> definition = read("flow-fixtures/conformance-" + golden + ".flow.json");
         FlowDefinitionValidator.validateStructure(definition);

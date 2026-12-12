@@ -1,0 +1,22 @@
+{
+  "$schema": "../../schemas/hook.schema.json",
+  "id": "officium-usage-midrun",
+  "kind": "hook",
+  "version": "1.1.0",
+  "description": "Reports the session's time and tokens to Officium each time it completes a checkpoint, and once a minute while a spend cap is in force for a card it works, so the cap sees the spend before the Stop and a session that dies later still leaves its usage.",
+  "tags": [
+    "officium",
+    "cost",
+    "agents"
+  ],
+  "event": "postTool",
+  "timeoutMs": 15000,
+  "sends": {
+    "to": "{{OFFICIUM_API}}",
+    "what": [
+      "the session's tracks: the cards it worked, the model and effort of each stretch, and the tokens it spent",
+      "the machine's name",
+      "the account's Officium heartbeat token, to authenticate"
+    ]
+  }
+}

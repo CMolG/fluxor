@@ -37,6 +37,37 @@ class FlowDefinitionValidatorGoldenFixtureTest {
         assertThatCode(() -> FlowDefinitionValidator.validateStructure(definition)).doesNotThrowAnyException();
     }
 
+    /** Javadaba's own golden (JAVA-1450), not a fluxor-ide copy. */
+    @Test
+    void conformanceGateFixtureValidatesAndRefusesVersionOne() throws Exception {
+        Map<String, Object> definition;
+        try (InputStream in = getClass().getClassLoader()
+                .getResourceAsStream("flow-fixtures/conformance-gate.flow.json")) {
+            definition = objectMapper.readValue(in, Map.class);
+        }
+        FlowDefinitionValidator.validateStructure(definition);
+
+        Map<String, Object> old = new java.util.LinkedHashMap<>(definition);
+        old.put("version", "1");
+        assertThatThrownBy(() -> FlowDefinitionValidator.validateStructure(old))
+                .isInstanceOf(FluxorException.class).hasMessageContaining("needs \"version\": \"2\"");
+    }
+
+    /** Javadaba's own routed golden (JAVA-1452), not a fluxor-ide copy. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void routedGoldenRequiresVersionTwo() throws Exception {
+        Map<String, Object> definition;
+        try (InputStream in = getClass().getClassLoader()
+                .getResourceAsStream("flow-fixtures/conformance-routed.flow.json")) {
+            definition = objectMapper.readValue(in, Map.class);
+        }
+        FlowDefinitionValidator.validateStructure(definition);
+        definition.put("version", "1");
+        assertThatThrownBy(() -> FlowDefinitionValidator.validateStructure(definition))
+                .isInstanceOf(FluxorException.class).hasMessageContaining("needs \"version\": \"2\"");
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void mutatedFixtureWithDanglingDependencyFails() throws Exception {

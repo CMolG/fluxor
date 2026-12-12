@@ -141,13 +141,18 @@ schema rejects them. A `$`-prefixed key (for example `"$comment"`) is a comment.
 | Key | Env override | Default | Meaning |
 | --- | --- | --- | --- |
 | `maxMods` | `ATOMS_MAX_MODS` | `3` | Cap on stacked mods per set. |
-| `budget` | `ATOMS_BUDGET` | `14000` | Character budget for the injected block; the tail is trimmed beyond it. |
+| `budget` | `ATOMS_BUDGET` | `14000` | Target size in characters. Oversized sets link full mods and then the role by path. Runtime restrictions and complete tags take priority over the target. |
 | `minChars` | `ATOMS_MIN_CHARS` | `20` | Prompts shorter than this mount nothing (unless a directive forces it). |
 | `minTokens` | `ATOMS_MIN_TOKENS` | `3` | Minimum meaningful words for a prompt to mount a set. |
 | `neverAuto` | — | `[]` | Atom ids (roles or mods, case-insensitive) never picked from wording in this project, added to the lexicon's `never_auto`. Still attachable with `@role:` / `@mod:`. |
 | `allowAuto` | — | `[]` | Atom ids (case-insensitive) removed from the lexicon's `never_auto` for this project, so wording can pick them (e.g. `ds-house`, which is opt-in because it only makes sense with an in-house design system). |
 | `signals` | — | `{}` | Extra project detectors merged over the lexicon's `project_signals` (an entry here replaces the lexicon's entry of the same name): `{"package.json": {"<dependency or scope>": [tokens]}, "files": {"<path>": [tokens]}}`. Signals only break exact score ties. |
 | `cards` | — | off | Card-driven roles: `{"keyPrefixes": ["PROJ"], "loopMarkers": ["<path of the loop's prompt>"]}`. A prompt naming `PROJ-12`, or carrying a marker, mounts no scored role (see above), and the key is not scored. |
+
+When a loop supplies a matching `AUTOLOOP_CHECKPOINT`, that key takes precedence over examples in
+the prompt. An explicit `@role:` still selects a role. In opt-in delivery mode the worker already
+has its phase contract. The hook scores the work section and links automatic mods on demand.
+Explicit mods keep their normal priority. Phase exclusions still apply.
 
 Complete example (illustrative names):
 

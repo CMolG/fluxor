@@ -172,6 +172,17 @@ function engineOf(atom, blob) {
   };
 }
 
+/** Officium Local's defaults (the compose's OFFICIUM_API_PORT 8190 and OFFICIUM_WEB_PORT 3190), card://JAVA-2146. */
+export const LOCAL_OFFICIUM = { 'https://javadaba.com/api': 'http://127.0.0.1:8190',
+  'https://javadaba.com/officium/app': 'http://127.0.0.1:3190' };
+
+/** A preset's items with the Cloud's Officium URLs swapped for the Local ones: the market's own stay as written. */
+export function localItems(items) {
+  const swap = (value) => (typeof value === 'string' ? (LOCAL_OFFICIUM[value] ?? value)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, swap(v)])) : value);
+  return items.map((item) => (item.params ? { ...item, params: swap(item.params) } : item));
+}
+
 /** A preset has no files: its title and items are its manifest's, its body the description. */
 function presetOf(atom) {
   const { manifest } = atom;
@@ -183,7 +194,7 @@ function presetOf(atom) {
     title: manifest.title,
     description: manifest.description,
     body: manifest.description,
-    spec: { items: manifest.items, seed: SEED, ...(manifest.precedenceTemplates && { precedenceTemplates: manifest.precedenceTemplates }) },
+    spec: { items: localItems(manifest.items), seed: SEED, ...(manifest.precedenceTemplates && { precedenceTemplates: manifest.precedenceTemplates }) },
     provenance: `${atom.ref}, from Fluxor's market (packages/fluxor-market)`,
     marketVersion: atom.version,
     contentHash: atom.hash,

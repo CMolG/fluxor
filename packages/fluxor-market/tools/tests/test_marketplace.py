@@ -33,6 +33,12 @@ FLOW = {"id": "check-loop", "kind": "flow", "version": "1.0.0", "icon": "MdLoop"
         "recommendedComplexity": "low", "cost": "finite", "description": "Runs the tests until they pass, three times at most.",
         "tags": ["testing"], "steps": [{"id": "run", "prompt": "Run the tests", "roleId": "tester", "modIds": ["careful"]},
                                        {"id": "again", "prompt": "Fix and rerun", "loopBackTo": {"stepId": "run", "maxIterations": 3}}]}
+CAPABILITY = {"id": "demo-cap", "kind": "capability", "version": "1.0.0",
+              "summary": "A demonstration capability for the tests.", "providers": ["anthropic-subscription"],
+              "surfaces": [{"name": "claude-code-cli", "minVersion": "2.1.265"}], "roles": ["tester"],
+              "toolTier": "comment", "useWhen": "A test needs it to be used.", "avoidWhen": "No test needs it at all.",
+              "approaches": [{"id": "run", "invoke": "/demo", "inputs": [], "evidence": ["a log"]}],
+              "readiness": {"check": "/demo", "expect": "it answers"}, "costClass": "free"}
 SKILL = {"id": "demo", "kind": "skill", "version": "1.0.0", "packaging": "traditional",
          "description": "A demonstration skill with one hook and one tool.", "tags": ["demo"],
          "hooks": [{"event": "UserPromptSubmit", "command": "hooks/prep.sh"}],
@@ -117,6 +123,7 @@ def git(cwd: Path, *args: str) -> None:
 class Catalog(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         shutil.copytree(REPO / "tools", self.tmp / "tools", ignore=shutil.ignore_patterns("__pycache__", "tests"))
         shutil.copytree(REPO / "schemas", self.tmp / "schemas")
         (self.tmp / "marketplace.json").write_text(json.dumps({
@@ -156,6 +163,44 @@ class Catalog(unittest.TestCase):
         result = self.validate()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("5 atoms valid", result.stdout)
+
+    def capability(self, **change) -> None:
+        self.write_market({**CAPABILITY, **change}, "# demo-cap\n\nHow to use it.\n")
+
+    def test_a_good_capability_is_valid_and_stays_out_of_the_inventory(self):
+        self.capability()
+        run(self.tmp, "inventory")
+        self.assertEqual(run(self.tmp, "lock").returncode, 0)
+        self.assertEqual(self.validate().returncode, 0, self.validate().stdout)
+        inventory = json.loads((self.tmp / "market/inventory.json").read_text())
+        self.assertNotIn("capabilities", inventory)
+
+    def test_a_malformed_capability_names_file_and_field(self):
+        cases = [({"id": "Bad Id"}, "$.id"),
+                 ({"roles": ["no-such-role"]}, "capabilities/demo-cap.json: roles: unknown role 'no-such-role'"),
+                 ({"toolTier": "root"}, "$.toolTier"),
+                 ({"approaches": [{**CAPABILITY["approaches"][0], "evidence": []}]}, "evidence"),
+                 ({"os": ["linux"], "unavailableOn": ["linux"]}, "os/unavailableOn: linux"),
+                 ({"models": ["nomodel"]}, "$.models")]
+        for change, expected in cases:
+            with self.subTest(change=change):
+                self.capability(**change)
+                result = self.validate()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stdout)
+
+    def test_a_capability_without_its_markdown_is_refused(self):
+        self.write_market(CAPABILITY)
+        self.assertIn("missing or empty", self.validate().stdout)
+
+    def test_legacy_keys_resolve_to_capabilities(self):
+        import capabilities
+        caps = [{"id": "a", "models": ["anthropic/claude-fable-5-2"], "tools": {"attach": ["chrome"]}, "satisfies": ["browser"]},
+                {"id": "b", "tools": {"block": ["shell"]}}]
+        self.assertEqual(capabilities.resolve_legacy(caps, better_on="fable"), ["a"])
+        self.assertEqual(capabilities.resolve_legacy(caps, attach=["chrome"], block=["shell"]), ["a", "b"])
+        self.assertEqual(capabilities.resolve_legacy(caps, requires=["browser"]), ["a"])
+        self.assertEqual(capabilities.resolve_legacy(caps, requires=["git"]), [])
 
     def test_content_change_requires_a_version_bump(self):
         (self.tmp / "market/mods/careful.md").write_text("# careful\n\nA different rule.\n")

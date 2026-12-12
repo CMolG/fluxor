@@ -16,6 +16,7 @@ get tool_use_id call
 
 ticker="${XDG_RUNTIME_DIR:-$HOME/.cache}/officium/heartbeat/${session:-none}.$call.tick"
 [ -f "$ticker" ] || exit 0
+case "$OSTYPE" in msys*|cygwin*) ;; *) [ -O "${ticker%/*}" ] || exit 0 ;; esac
 get backgroundTaskId task
 if [ -n "$task" ]; then
   printf '%s\n' "$task" >>"$ticker"

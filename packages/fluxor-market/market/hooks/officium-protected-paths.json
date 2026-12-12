@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schemas/hook.schema.json",
+  "id": "officium-protected-paths",
+  "kind": "hook",
+  "version": "1.0.0",
+  "description": "Warns an agent, without blocking it, before it edits a path the project's Officium protected-paths list covers, because the integration will hold that card for a person.",
+  "tags": [
+    "officium",
+    "backlog",
+    "agents"
+  ],
+  "event": "preTool",
+  "tools": [
+    "edit"
+  ],
+  "timeoutMs": 8000,
+  "sends": {
+    "to": "{{OFFICIUM_API}}",
+    "what": [
+      "the account's Officium heartbeat token, to authenticate a read of the project's protected-paths list (at most once per cache window)",
+      "the project id from the backlog config; no file path or content leaves the machine"
+    ]
+  }
+}
