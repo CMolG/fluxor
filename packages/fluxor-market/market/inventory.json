@@ -504,6 +504,222 @@
       ]
     },
     {
+      "name": "evaluator-optimizer",
+      "recommendedComplexity": "medium",
+      "cost": "finite",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "One step writes, another scores it against what passes, and the loop runs again until the verdict is a pass or the count runs out.",
+      "tags": [
+        "pattern",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "draft",
+          "prompt": "Write a draft or revise it using the evaluator’s feedback."
+        },
+        {
+          "id": "score",
+          "prompt": "Apply the acceptance criteria. Pass the draft or return specific feedback for the next revision.",
+          "prevStepIds": [
+            "draft"
+          ],
+          "loopBackTo": {
+            "stepId": "draft",
+            "maxIterations": 5
+          }
+        },
+        {
+          "id": "publish",
+          "prompt": "Hand off the draft if it passed the evaluation.",
+          "prevStepIds": [
+            "score"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "human-in-the-loop",
+      "recommendedComplexity": "medium",
+      "cost": "finite",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "The flow waits for a person before a step that matters. Approve goes on, request changes goes back with their note.",
+      "tags": [
+        "pattern",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "plan",
+          "prompt": "Write the plan or revise it using the reviewer’s notes."
+        },
+        {
+          "id": "approve",
+          "prompt": "Ask a person to approve the plan or return revision notes. Wait for their answer.",
+          "prevStepIds": [
+            "plan"
+          ],
+          "loopBackTo": {
+            "stepId": "plan",
+            "maxIterations": 3
+          }
+        },
+        {
+          "id": "apply",
+          "prompt": "Apply only the plan the person approved.",
+          "prevStepIds": [
+            "approve"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "orchestrator-workers",
+      "recommendedComplexity": "medium",
+      "cost": "finite",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "A first step decides what the parts are, workers each take one, and a last step puts the results together. Use it when the parts cannot be known in advance.",
+      "tags": [
+        "pattern",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "split",
+          "prompt": "Split the request into two independent assignments with inputs and outcomes."
+        },
+        {
+          "id": "worker-one",
+          "prompt": "Complete the first assignment and record its result.",
+          "prevStepIds": [
+            "split"
+          ]
+        },
+        {
+          "id": "worker-two",
+          "prompt": "Complete the second assignment and record its result.",
+          "prevStepIds": [
+            "split"
+          ]
+        },
+        {
+          "id": "combine",
+          "prompt": "Combine both outputs and check them against the request.",
+          "prevStepIds": [
+            "worker-one",
+            "worker-two"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "parallel-work",
+      "recommendedComplexity": "medium",
+      "cost": "finite",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "Run independent steps at the same time and join their results in one step. Use it for checks that do not depend on each other.",
+      "tags": [
+        "pattern",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "prepare",
+          "prompt": "Provide the draft and the requirements for both checks."
+        },
+        {
+          "id": "facts",
+          "prompt": "Check every claim against the supplied sources.",
+          "prevStepIds": [
+            "prepare"
+          ]
+        },
+        {
+          "id": "tone",
+          "prompt": "Check the draft against the required tone.",
+          "prevStepIds": [
+            "prepare"
+          ]
+        },
+        {
+          "id": "combine",
+          "prompt": "Combine the findings and state what needs to change.",
+          "prevStepIds": [
+            "facts",
+            "tone"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "prompt-chaining",
+      "recommendedComplexity": "medium",
+      "cost": "finite",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "Split a task into fixed steps where each model call works on the result of the last. Use it when the task has a clear order and every step is easier on its own.",
+      "tags": [
+        "pattern",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "draft",
+          "prompt": "Write a first version that answers the request."
+        },
+        {
+          "id": "improve",
+          "prompt": "Check the draft against the request and repair any gaps.",
+          "prevStepIds": [
+            "draft"
+          ]
+        },
+        {
+          "id": "format",
+          "prompt": "Put the improved draft in the requested format.",
+          "prevStepIds": [
+            "improve"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "routing",
+      "recommendedComplexity": "medium",
+      "cost": "finite",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "Classify the input, then send it to the step that handles that kind of work. Use the answer route for questions and the spec route for feature requests.",
+      "tags": [
+        "pattern",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "classify",
+          "prompt": "Choose the spec route for a feature request. Use the answer route for questions and anything else."
+        },
+        {
+          "id": "answer",
+          "prompt": "Answer the question with the information available.",
+          "prevStepIds": [
+            "classify"
+          ]
+        },
+        {
+          "id": "spec",
+          "prompt": "Turn the feature request into a specification with acceptance criteria.",
+          "prevStepIds": [
+            "classify"
+          ]
+        }
+      ]
+    },
+    {
       "name": "rule-of-seven-vanguard",
       "recommendedComplexity": "high",
       "cost": "finite",
@@ -655,6 +871,78 @@
           ]
         }
       ]
+    },
+    {
+      "name": "systema-baseline",
+      "recommendedComplexity": "low",
+      "cost": "finite",
+      "icon": "MdQueryStats",
+      "iconLibrary": "react-icons/md",
+      "description": "Records a control branch's baseline quality snapshot in Systema by hand, for a session that cannot run the systema skill's script.",
+      "tags": [
+        "quality",
+        "observability",
+        "baseline",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "find-baseline-commit",
+          "prompt": "Find the commit the control branch forked from its base ref (git merge-base) and its tree"
+        },
+        {
+          "id": "record-branch-and-snapshot",
+          "prompt": "Open the branch and start a snapshot of that commit; a completed snapshot of the same tree is reused as it is"
+        },
+        {
+          "id": "collect-test-facts",
+          "prompt": "Take the test facts only from an attestation made on exactly that commit, otherwise record not-measured with the reason"
+        },
+        {
+          "id": "judge-architecture",
+          "prompt": "Judge the architecture modularity against the anchored rubric and keep the answer only when it validates; otherwise leave modularity not measured"
+        },
+        {
+          "id": "submit-and-complete",
+          "prompt": "Submit the measured sub-metrics without any total, then complete the snapshot"
+        }
+      ]
+    },
+    {
+      "name": "systema-sweep",
+      "recommendedComplexity": "low",
+      "cost": "finite",
+      "icon": "MdQueryStats",
+      "iconLibrary": "react-icons/md",
+      "description": "Sweeps a control branch by hand: snapshots its tip and its current merge-base, compares them and records the sweep, for a session that cannot run the systema skill's script.",
+      "tags": [
+        "quality",
+        "observability",
+        "sweep",
+        "finite"
+      ],
+      "steps": [
+        {
+          "id": "find-baseline-commit",
+          "prompt": "Find the commit the control branch forked from its base ref (git merge-base) and its tree"
+        },
+        {
+          "id": "record-branch-and-snapshot",
+          "prompt": "Open the branch and start a snapshot of that commit; a completed snapshot of the same tree is reused as it is"
+        },
+        {
+          "id": "collect-test-facts",
+          "prompt": "Take the test facts only from an attestation made on exactly that commit, otherwise record not-measured with the reason"
+        },
+        {
+          "id": "judge-architecture",
+          "prompt": "Judge the architecture modularity against the anchored rubric and keep the answer only when it validates; otherwise leave modularity not measured"
+        },
+        {
+          "id": "submit-and-complete",
+          "prompt": "Submit the measured sub-metrics without any total, then complete the snapshot"
+        }
+      ]
     }
   ],
   "roles": [
@@ -778,7 +1066,10 @@
         "implementation",
         "openapi",
         "problem-details",
-        "observability"
+        "observability",
+        "interactive",
+        "database",
+        "sql"
       ],
       "domains": [
         "backend"
@@ -1140,7 +1431,8 @@
         "implementation",
         "accessibility",
         "design-tokens",
-        "web-vitals"
+        "web-vitals",
+        "interactive"
       ],
       "domains": [
         "frontend",
@@ -1302,7 +1594,8 @@
         "hotfix",
         "mitigation",
         "rollback",
-        "sre"
+        "sre",
+        "interactive"
       ],
       "domains": [
         "infra",
@@ -1385,7 +1678,8 @@
         "iac",
         "gitops",
         "ci-cd",
-        "supply-chain"
+        "supply-chain",
+        "interactive"
       ],
       "domains": [
         "infra"
@@ -1439,7 +1733,8 @@
         "acceptance-criteria",
         "user-stories",
         "backlog",
-        "invest"
+        "invest",
+        "interactive"
       ],
       "domains": [
         "universal"
@@ -1678,7 +1973,8 @@
         "remediation",
         "supply-chain",
         "secrets",
-        "sbom"
+        "sbom",
+        "interactive"
       ],
       "domains": [
         "universal"
@@ -1871,7 +2167,8 @@
         "regression-tests",
         "flaky-tests",
         "contract-testing",
-        "property-based-testing"
+        "property-based-testing",
+        "interactive"
       ],
       "domains": [
         "universal"
@@ -1955,7 +2252,8 @@
         "interaction-design",
         "design-system",
         "design-tokens",
-        "accessibility"
+        "accessibility",
+        "interactive"
       ],
       "domains": [
         "frontend",
@@ -2674,7 +2972,7 @@
       "name": "self-review",
       "icon": "MdRateReview",
       "iconLibrary": "react-icons/md",
-      "description": "Runs a finalization self-review against the objective and prior team artifacts before declaring a task complete.",
+      "description": "Runs a finalization self-review against the objective and prior team artifacts before declaring a task complete; the review prepares the work, it is not evidence.",
       "tags": [
         "review",
         "quality",
@@ -2725,7 +3023,7 @@
       "name": "spec-adherence",
       "icon": "MdRule",
       "iconLibrary": "react-icons/md",
-      "description": "Treats the specification as law: extracts every rule into a checklist, implements each, and self-verifies adherence.",
+      "description": "Treats the specification as law: extracts every rule into a checklist, implements each, and reports a rule as met only with a test or measured run cited; the self-check prepares the work, it is not evidence.",
       "tags": [
         "requirements",
         "spec",
@@ -2785,6 +3083,20 @@
         "provenance",
         "secrets",
         "hardening"
+      ],
+      "domains": [
+        "universal"
+      ]
+    },
+    {
+      "name": "systema-architecture",
+      "icon": "MdAccountTree",
+      "iconLibrary": "react-icons/md",
+      "description": "Systema's architecture domain: measured sub-metrics come from tools, modularity from an anchored judge, and cycles are counted modifiers Officium prices.",
+      "tags": [
+        "quality",
+        "architecture",
+        "observability"
       ],
       "domains": [
         "universal"
@@ -3048,6 +3360,18 @@
         "status",
         "atomic",
         "flow"
+      ]
+    },
+    {
+      "name": "systema-judge",
+      "icon": "MdGavel",
+      "iconLibrary": "react-icons/md",
+      "description": "Judges one dimension no tool can measure (architecture modularity) against an anchored rubric and answers a schema-valid output, or unknown, never a low score for missing evidence.",
+      "tags": [
+        "quality",
+        "observability",
+        "judge",
+        "atomic"
       ]
     },
     {

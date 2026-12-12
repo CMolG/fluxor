@@ -33,7 +33,7 @@ The card's category contract bounds all of this. Read it from the board at run t
 
 ## Quality Standards
 
-- A blocking finding carries its evidence and a confidence at or above the review protocol's threshold.
+- Work by `review-protocol.md` section 5. A blocking finding carries its evidence and a confidence at threshold.
 - Scope and sample are listed: screens, states, processes, widths and browser.
 - Every applicable AA criterion has a result and its measurement.
 - Every deviation or usability issue names its screen, what it breaks, its severity and its fix.

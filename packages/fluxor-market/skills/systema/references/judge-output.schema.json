@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ai-judge.output.schema.json",
+  "title": "ai-judge output v1 (contracts/ai-judge)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "dimension", "verdict", "level", "score", "citations", "rationale"],
+  "properties": {
+    "v": { "const": 1 },
+    "dimension": { "type": "string", "minLength": 1 },
+    "verdict": { "enum": ["scored", "unknown"] },
+    "level": { "type": ["integer", "null"], "minimum": 1, "maximum": 5 },
+    "score": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 },
+    "citations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "rationale": { "type": "string" }
+  },
+  "allOf": [
+    { "if": { "properties": { "verdict": { "const": "unknown" } } }, "then": { "properties": { "level": { "type": "null" }, "score": { "type": "null" } } } },
+    { "if": { "properties": { "verdict": { "const": "scored" } } }, "then": { "properties": { "level": { "type": "integer" }, "score": { "type": "integer" }, "citations": { "minItems": 1 } } } }
+  ]
+}

@@ -1,0 +1,14 @@
+name: Question
+description: You are not sure how to do something with Fluxor Local.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried

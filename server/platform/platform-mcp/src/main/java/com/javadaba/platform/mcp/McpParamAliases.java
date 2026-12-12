@@ -27,7 +27,8 @@ final class McpParamAliases {
             new Alias("keyOrId", List.of("cardId", "key")),
             new Alias("cardId", List.of("keyOrId", "key")),
             new Alias("key", List.of("keyOrId", "cardId")),
-            new Alias("text", List.of("body")),
+            // card://JAVA-2189: 207 refusals sent a status report's text as `status` or `message`.
+            new Alias("text", List.of("body", "status", "message")),
             new Alias("modId", List.of("id")));
 
     private McpParamAliases() {

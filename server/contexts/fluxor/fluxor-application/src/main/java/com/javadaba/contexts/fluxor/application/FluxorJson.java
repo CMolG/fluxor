@@ -106,8 +106,9 @@ public final class FluxorJson {
 
     /**
      * A catalog entry in a listing: no body or spec, which can be long. The two spec fields a picker
-     * needs ride along (JAVA-160): {@code exclusiveGroup}, so a client keeps one role active, and a
-     * hook's {@code event}, so it can tell prehooks from posthooks.
+     * needs ride along (JAVA-160): {@code exclusiveGroup}, so a client mounts one role at a time (a
+     * project carries any number of them), and a hook's {@code event}, so it can tell prehooks from
+     * posthooks.
      */
     /**
      * Whose an item is, as the reading account sees it (card://JAVA-750): null on a market item. {@code
@@ -125,25 +126,65 @@ public final class FluxorJson {
         }
     }
 
+    /**
+     * One row of the catalog. {@code atom} says what a market item is (role, mod, step, capability), and
+     * {@code phase} and {@code family} are a role's: the board phase its {@code phase-*} tag names, and its
+     * first domain (card://JAVA-2278).
+     */
     public record HarnessItemSummaryView(String key, String kind, int version, String title, String description,
-            String marketVersion, String contentHash, String exclusiveGroup, String event, HarnessOwnView own) {
+            String marketVersion, String contentHash, String exclusiveGroup, String event, String atom, String phase,
+            String family, List<String> needs, List<String> unavailableOn, HarnessOwnView own,
+            @JsonInclude(JsonInclude.Include.NON_NULL) HarnessItem.ForkOrigin forkedFrom) {
         public static List<HarnessItemSummaryView> of(List<HarnessItem> items, UUID reader) {
             return items.stream().map(i -> new HarnessItemSummaryView(i.key(), i.kind().toDb(), i.version(), i.title(),
                     i.description(), i.marketVersion(), i.contentHash(), specString(i, "exclusiveGroup"),
-                    specString(i, "event"), HarnessOwnView.of(i, reader))).toList();
+                    specString(i, "event"), specString(i, "atom"), phaseOf(i), familyOf(i),
+                    capabilityList(i, "providers"), capabilityList(i, "unavailableOn"), HarnessOwnView.of(i, reader),
+                    forkOriginFor(i, reader)))
+                    .toList();
         }
 
         private static String specString(HarnessItem item, String field) {
             return item.spec() != null && item.spec().get(field) instanceof String value ? value : null;
         }
+
+        private static String phaseOf(HarnessItem item) {
+            return specList(item.spec(), "tags").stream().filter(t -> t.startsWith("phase-")).map(t -> t.substring(6))
+                    .findFirst().orElse(null);
+        }
+
+        private static String familyOf(HarnessItem item) {
+            return specList(item.spec(), "domains").stream().findFirst().orElse(null);
+        }
+
+        /** A capability's providers and unavailable systems; empty for any other kind. */
+        private static List<String> capabilityList(HarnessItem item, String field) {
+            if ("capability".equals(specString(item, "atom"))
+                    && item.spec().get("capability") instanceof Map<?, ?> facts) {
+                return specList(facts, field);
+            }
+            return List.of();
+        }
+
+        private static List<String> specList(Map<?, ?> spec, String field) {
+            return spec != null && spec.get(field) instanceof List<?> values
+                    ? values.stream().filter(String.class::isInstance).map(String.class::cast).toList()
+                    : List.of();
+        }
     }
 
     public record HarnessItemView(String key, String kind, int version, String title, String description, String body,
-            Map<String, Object> spec, String provenance, String marketVersion, String contentHash, HarnessOwnView own) {
+            Map<String, Object> spec, String provenance, String marketVersion, String contentHash, HarnessOwnView own,
+            HarnessItem.ForkOrigin forkedFrom) {
         public static HarnessItemView of(HarnessItem i, UUID reader) {
             return new HarnessItemView(i.key(), i.kind().toDb(), i.version(), i.title(), i.description(), i.body(),
-                    i.spec(), i.provenance(), i.marketVersion(), i.contentHash(), HarnessOwnView.of(i, reader));
+                    i.spec(), i.provenance(), i.marketVersion(), i.contentHash(), HarnessOwnView.of(i, reader),
+                    forkOriginFor(i, reader));
         }
+    }
+
+    private static HarnessItem.ForkOrigin forkOriginFor(HarnessItem item, UUID reader) {
+        return item.own() && item.ownership().ownerAccountId().equals(reader) ? item.forkedFrom() : null;
     }
 
     /**

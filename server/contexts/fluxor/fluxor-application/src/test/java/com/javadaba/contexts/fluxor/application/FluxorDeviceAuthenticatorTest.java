@@ -2,7 +2,6 @@ package com.javadaba.contexts.fluxor.application;
 
 import com.javadaba.contexts.fluxor.domain.FluxorDevice;
 import com.javadaba.contexts.fluxor.domain.FluxorDeviceAuthException;
-import com.javadaba.contexts.fluxor.domain.ports.FluxorDeviceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -11,11 +10,7 @@ import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.HashMap;
 import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -24,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class FluxorDeviceAuthenticatorTest {
 
-    private final FakeDeviceRepository devices = new FakeDeviceRepository();
+    private final TouchTrackingDevices devices = new TouchTrackingDevices();
     private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-07-16T10:00:00Z"));
     private FluxorDeviceAuthenticator authenticator;
 
@@ -116,45 +111,15 @@ class FluxorDeviceAuthenticatorTest {
         }
     }
 
-    private static final class FakeDeviceRepository implements FluxorDeviceRepository {
-        private final Map<UUID, FluxorDevice> byId = new HashMap<>();
+    private static final class TouchTrackingDevices extends FakeDeviceRepository {
         private Instant lastTouchedAt;
-        private int touchCount = 0;
-
-        @Override
-        public void save(FluxorDevice device) {
-            byId.put(device.id(), device);
-        }
-
-        @Override
-        public Optional<FluxorDevice> findById(UUID id) {
-            return Optional.ofNullable(byId.get(id));
-        }
-
-        @Override
-        public Optional<FluxorDevice> findByTokenHash(String tokenHash) {
-            return byId.values().stream().filter(d -> d.tokenHash().equals(tokenHash)).findFirst();
-        }
-
-        @Override
-        public List<FluxorDevice> findByAccount(UUID accountId) {
-            return byId.values().stream().filter(d -> d.accountId().equals(accountId)).toList();
-        }
-
-        @Override
-        public void revoke(UUID id, UUID accountId, Instant revokedAt) {
-            // Not exercised here -- see DevicePairingServiceTest.
-        }
+        private int touchCount;
 
         @Override
         public void touchLastSeen(UUID id, Instant lastSeenAt) {
             touchCount++;
             lastTouchedAt = lastSeenAt;
-            FluxorDevice d = byId.get(id);
-            if (d != null) {
-                byId.put(id, new FluxorDevice(d.id(), d.accountId(), d.name(), d.tokenHash(), d.createdAt(),
-                        lastSeenAt, d.revokedAt()));
-            }
+            super.touchLastSeen(id, lastSeenAt);
         }
     }
 }

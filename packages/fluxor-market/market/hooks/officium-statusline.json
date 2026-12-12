@@ -2,7 +2,7 @@
   "$schema": "../../schemas/hook.schema.json",
   "id": "officium-statusline",
   "kind": "hook",
-  "version": "1.0.2",
+  "version": "1.2.0",
   "description": "Draws the window's status line (model, effort, context, cost, five-hour limit) and reports that state to Officium's board, at most every ten seconds.",
   "tags": [
     "officium",
@@ -18,7 +18,7 @@
       "the model, effort, thinking and fast-mode settings",
       "the context window's use and size",
       "the session's cost, durations and lines added and removed",
-      "the five-hour and seven-day limit use and their reset times",
+      "the five-hour and seven-day limit use and their reset times, also kept as a local log of changes for the usage hook",
       "the project folder, the git worktree, the repository and the pull request",
       "the client's version",
       "the account's Officium heartbeat token, to authenticate"

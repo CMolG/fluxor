@@ -11,8 +11,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** In memory, with {@code JdbcFluxorDeviceRepository}'s semantics: revoke is a no-op for another account. */
-final class FakeDeviceRepository implements FluxorDeviceRepository {
+class FakeDeviceRepository implements FluxorDeviceRepository {
     private final Map<UUID, FluxorDevice> byId = new HashMap<>();
+    private final Map<UUID, Instant> undoUntil = new HashMap<>();
 
     @Override
     public void save(FluxorDevice device) {
@@ -39,8 +40,43 @@ final class FakeDeviceRepository implements FluxorDeviceRepository {
         FluxorDevice d = byId.get(id);
         if (d != null && d.accountId().equals(accountId) && d.revokedAt() == null) {
             byId.put(id, new FluxorDevice(d.id(), d.accountId(), d.name(), d.tokenHash(), d.createdAt(),
-                    d.lastSeenAt(), revokedAt));
+                    d.lastSeenAt(), revokedAt, d.signInFamily()));
         }
+    }
+
+    @Override
+    public void unlink(UUID id, UUID accountId, Instant revokedAt, Instant deadline) {
+        FluxorDevice d = byId.get(id);
+        if (d != null && d.accountId().equals(accountId) && !d.isRevoked()) {
+            revoke(id, accountId, revokedAt);
+            undoUntil.put(id, deadline);
+        }
+    }
+
+    @Override
+    public boolean restore(UUID id, UUID accountId, Instant now) {
+        FluxorDevice d = byId.get(id);
+        Instant deadline = undoUntil.get(id);
+        if (d == null || !d.accountId().equals(accountId) || deadline == null || deadline.isBefore(now)) {
+            return false;
+        }
+        byId.put(id, new FluxorDevice(d.id(), d.accountId(), d.name(), d.tokenHash(), d.createdAt(),
+                d.lastSeenAt(), null, d.signInFamily()));
+        undoUntil.remove(id);
+        return true;
+    }
+
+    @Override
+    public int deleteExpiredUnlinks(Instant now) {
+        var expired = undoUntil.entrySet().stream()
+                .filter(entry -> entry.getValue().isBefore(now))
+                .map(Map.Entry::getKey)
+                .toList();
+        for (UUID id : expired) {
+            undoUntil.remove(id);
+            byId.remove(id);
+        }
+        return expired.size();
     }
 
     @Override
@@ -48,7 +84,7 @@ final class FakeDeviceRepository implements FluxorDeviceRepository {
         FluxorDevice d = byId.get(id);
         if (d != null) {
             byId.put(id, new FluxorDevice(d.id(), d.accountId(), d.name(), d.tokenHash(), d.createdAt(),
-                    lastSeenAt, d.revokedAt()));
+                    lastSeenAt, d.revokedAt(), d.signInFamily()));
         }
     }
 }

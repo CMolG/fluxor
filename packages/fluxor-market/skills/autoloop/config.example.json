@@ -9,12 +9,26 @@
     "TRACKER_MACHINE": "{{MACHINE}}"
   },
   "idleMinutes": 30,
+  "heavyRun": {
+    "pause": "always",
+    "ttlSeconds": 120
+  },
   "liaison": {
     "command": "node .harness/skills/backlog/scripts/officium-summons.mjs",
     "pollSeconds": 60
   },
   "remoteSwitch": {
     "command": "node .harness/skills/backlog/scripts/officium-autoloop.mjs",
+    "sweepCommand": "node .harness/skills/systema/scripts/systema.mjs sweep",
+    "sweepTimeoutMinutes": 50,
     "pollSeconds": 20
+  },
+  "finalReply": {
+    "command": "node .harness/skills/backlog/scripts/officium-final-reply.mjs"
+  },
+  "watcher": {
+    "$comment": "Optional: `start` installs the watcher per user with a config derived from the project; these keys only override it.",
+    "docker": "wsl",
+    "pollSeconds": 60
   }
 }

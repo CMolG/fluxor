@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The one JSON-RPC 2.0 transport every authenticated MCP of this API speaks (Officium's since
@@ -56,6 +57,11 @@ public final class McpJsonRpcServer {
     }
 
     public Reply handle(JsonNode body, Backend backend) {
+        return handle(body, backend, McpSurface.DISPATCHER);
+    }
+
+    /** @param surface which tools {@code tools/list} shows and {@code tools/call} accepts */
+    public Reply handle(JsonNode body, Backend backend, McpSurface surface) {
         if (body == null || !body.hasNonNull("method")) {
             return new Reply(200, error(body != null && body.has("id") ? body.get("id") : null, -32600,
                     "Invalid Request"));
@@ -68,8 +74,8 @@ public final class McpJsonRpcServer {
         ObjectNode result = switch (method) {
             case "initialize" -> initialize(body.get("params"));
             case "ping" -> mapper.createObjectNode();
-            case "tools/list" -> toolsList();
-            case "tools/call" -> toolsCall(backend, body.get("params"));
+            case "tools/list" -> toolsList(backend, surface);
+            case "tools/call" -> toolsCall(backend, surface, body.get("params"));
             default -> null;
         };
         return new Reply(200, result == null ? error(id, -32601, "Method not found: " + method) : envelope(id, result));
@@ -90,61 +96,74 @@ public final class McpJsonRpcServer {
         return result;
     }
 
-    private ObjectNode toolsList() {
+    private ObjectNode toolsList(Backend backend, McpSurface surface) {
         ObjectNode result = mapper.createObjectNode();
-        ArrayNode tools = result.putArray("tools");
-        ObjectNode discover = tool(tools, "discover", "Lists " + product + "'s operations (key, summary, mode, "
-                + "scope, input schema, example). Call this first, then use `query` with one of the returned keys.");
-        discover.putObject("properties").putObject("filter").put("type", "string");
-        discover.putArray("required");
-        ObjectNode query = tool(tools, "query", "Runs one " + product + " operation by key with its params, "
-                + "returning that operation's JSON result -- the SAME data REST returns for the same account.");
-        ObjectNode properties = query.putObject("properties");
-        properties.putObject("operation").put("type", "string");
-        properties.putObject("params").put("type", "object");
-        query.putArray("required").add("operation");
+        result.set("tools", McpToolProjection.list(mapper, surface, product, backend.discover(null)));
         return result;
     }
 
-    /** Adds a tool descriptor and returns its (still empty) input schema. */
-    private ObjectNode tool(ArrayNode tools, String name, String description) {
-        ObjectNode node = tools.addObject();
-        node.put("name", name);
-        node.put("description", description);
-        ObjectNode schema = node.putObject("inputSchema");
-        schema.put("type", "object");
-        return schema;
-    }
-
-    private ObjectNode toolsCall(Backend backend, JsonNode params) {
+    private ObjectNode toolsCall(Backend backend, McpSurface surface, JsonNode params) {
         if (params == null || !params.hasNonNull("name")) {
             return toolError(McpToolException.invalid("tools/call needs a tool name", "/name"));
         }
         JsonNode arguments = params.get("arguments");
+        String name = params.get("name").asText();
         try {
-            return switch (params.get("name").asText()) {
+            Optional<String> operation = McpToolProjection.keyOf(surface, name, backend.discover(null));
+            if (operation.isPresent()) {
+                return toolResult(backend.query(operation.get(), arguments));
+            }
+            if (surface == McpSurface.TOOLS) {
+                throw unknownTool(name);
+            }
+            return switch (name) {
                 case "discover" -> toolSuccess(discover(backend, arguments));
                 case "query" -> {
                     if (arguments == null || !arguments.hasNonNull("operation")) {
                         throw McpToolException.invalid("query needs an operation key", "/operation");
                     }
-                    yield toolSuccess(mapper.valueToTree(
-                            backend.query(arguments.get("operation").asText(), arguments.get("params"))));
+                    yield toolResult(backend.query(arguments.get("operation").asText(), arguments.get("params")));
                 }
-                default -> throw new McpToolException("unknown_tool", "No such tool: " + params.get("name").asText(),
-                        "/name", null);
+                default -> throw unknownTool(name);
             };
         } catch (McpToolException ex) {
             return toolError(ex);
         }
     }
 
+    /** The same answer for a tool that does not exist and one the token cannot call. */
+    private static McpToolException unknownTool(String name) {
+        return new McpToolException("unknown_tool", "No such tool: " + name, "/name", null);
+    }
+
     private ObjectNode discover(Backend backend, JsonNode arguments) {
         String filter = arguments != null && arguments.hasNonNull("filter") ? arguments.get("filter").asText() : null;
         ObjectNode payload = mapper.createObjectNode();
+        String intent = arguments != null && arguments.hasNonNull("intent") ? arguments.get("intent").asText() : null;
+        if (intent != null && !intent.isBlank()) {
+            payload.set("operations", mapper.valueToTree(McpOperationIndex.search(backend.discover(null), intent)));
+            return payload;
+        }
+        if (arguments != null && "index".equals(arguments.path("view").asText())) {
+            return mapper.valueToTree(McpOperationIndex.grouped(backend.discover(null)));
+        }
         ArrayNode operations = payload.putArray("operations");
-        backend.discover(filter).forEach(op -> operations.add(mapper.valueToTree(op)));
+        // No filter is the index (key, summary, mode): the schemas of every operation cost far more than they help.
+        backend.discover(filter).forEach(op -> operations.add(filter == null || filter.isBlank()
+                ? mapper.valueToTree(op.indexEntry())
+                : mapper.valueToTree(op)));
         return payload;
+    }
+
+    /** An {@link McpImage} answers its fields as text and the picture as an image block, which a model sees. */
+    private ObjectNode toolResult(Object value) {
+        if (value instanceof McpImage image) {
+            ObjectNode result = toolSuccess(mapper.valueToTree(image.fields()));
+            result.withArray("content").addObject().put("type", "image").put("data", image.base64())
+                    .put("mimeType", image.mimeType());
+            return result;
+        }
+        return toolSuccess(mapper.valueToTree(value));
     }
 
     private ObjectNode toolSuccess(JsonNode structured) {

@@ -28,9 +28,11 @@ get() {
 }
 
 get tool_name tool
-case "$tool" in mcp__*__query) ;; *) exit 0 ;; esac
-get operation operation
-[ "$operation" = "cards.move" ] || exit 0
+case "$tool" in
+  mcp__*__query) get operation operation; [ "$operation" = "cards.move" ] || exit 0 ;;
+  mcp__*__cards_move) ;;   # the `tools` and `core` surfaces (JAVA-1850): the tool is the operation
+  *) exit 0 ;;
+esac
 get status status
 [ "$status" = "review" ] || exit 0
 
@@ -48,7 +50,7 @@ script="$harness/skills/backlog/scripts/card_refs.py"
 server=officium
 re='"mcpServer"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_.-]+)"'
 [[ $(<"$config") =~ $re ]] && server="${BASH_REMATCH[1]}"
-[ "$tool" = "mcp__${server}__query" ] || exit 0
+[ "$tool" = "mcp__${server}__query" ] || [ "$tool" = "mcp__${server}__cards_move" ] || exit 0
 
 keyre='^[A-Z][A-Z0-9]*-[0-9]+$'
 get cardKey key

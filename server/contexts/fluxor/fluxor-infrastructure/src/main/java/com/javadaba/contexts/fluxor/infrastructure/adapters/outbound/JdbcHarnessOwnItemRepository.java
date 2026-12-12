@@ -77,7 +77,7 @@ public class JdbcHarnessOwnItemRepository implements HarnessOwnItemRepository {
                 PreparedStatement statement = connection.prepareStatement(
                         "insert into fluxor_harness_item (key, version, kind, title, description, body, spec, "
                                 + "provenance, owner_account_id, visibility, harness_project_id, "
-                                + "organization_account_id) values (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?)")) {
+                                + "organization_account_id, forked_from) values (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?::jsonb)")) {
             statement.setString(1, item.key());
             statement.setInt(2, item.version());
             statement.setString(3, item.kind().toDb());
@@ -90,6 +90,8 @@ public class JdbcHarnessOwnItemRepository implements HarnessOwnItemRepository {
             statement.setString(10, own.visibility().wire());
             statement.setObject(11, own.harnessProjectId(), Types.OTHER);
             statement.setObject(12, own.organizationAccountId(), Types.OTHER);
+            statement.setString(13,
+                    item.forkedFrom() == null ? null : objectMapper.writeValueAsString(item.forkedFrom()));
             statement.executeUpdate();
         } catch (SQLException ex) {
             if (UNIQUE_VIOLATION.equals(ex.getSQLState())) {
@@ -138,6 +140,37 @@ public class JdbcHarnessOwnItemRepository implements HarnessOwnItemRepository {
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("Unable to read the projects following harness item " + key, ex);
+        }
+        return result;
+    }
+
+    @Override
+    public List<MarketFollower> marketFollowersBehind() {
+        List<MarketFollower> result = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "select pi.project_id, pi.item_key, pi.item_version, pi.params, pi.changed_revision, "
+                                + "newest.version as newest_version, newest.market_version as newest_market, "
+                                + "pinned.market_version as pinned_market "
+                                + "from fluxor_harness_project_item pi "
+                                + "join lateral (select version, market_version from fluxor_harness_item "
+                                + "where key = pi.item_key and owner_account_id is null order by version desc "
+                                + "limit 1) newest on true "
+                                + "left join fluxor_harness_item pinned on pinned.key = pi.item_key "
+                                + "and pinned.version = pi.item_version "
+                                + "where pi.follows_latest and pi.removed_revision is null "
+                                + "and position('.' in pi.item_key) = 0 and newest.version > pi.item_version "
+                                + "order by pi.project_id, pi.item_key")) {
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    result.add(new MarketFollower(new HarnessProjectItem(rs.getObject("project_id", UUID.class),
+                            rs.getString("item_key"), rs.getInt("item_version"), readJson(rs.getString("params")),
+                            rs.getLong("changed_revision"), null, true), rs.getInt("newest_version"),
+                            rs.getString("pinned_market"), rs.getString("newest_market")));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Unable to read the market items projects follow", ex);
         }
         return result;
     }

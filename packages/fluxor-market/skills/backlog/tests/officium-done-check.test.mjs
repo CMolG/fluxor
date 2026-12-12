@@ -1,8 +1,9 @@
 // officium-done-check.mjs against a fake API (card://JAVA-2004): the first held unit with work answers, none open lets
 // the `done` through, and every failure is `open: null` so the autoloop never traps a session on it.
+import { mkdtempSync } from '../../../tools/test-fixtures/temp-dir.mjs';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,4 +70,11 @@ describe('doneCheck', () => {
     const noToken = { ...env('PROJ-9'), OFFICIUM_HEARTBEAT_TOKEN: '', OFFICIUM_HEARTBEAT_TOKEN_FILE: join(dir, 'none') };
     assert.equal((await doneCheck({ env: noToken })).open, null);
   });
+});
+
+test('the phase of the held unit is passed on, so the autoloop can divert a slot whose card is tracker-only work', async () => {
+  replies = { 'PROJ-7': { status: 200, body: { key: 'PROJ-7', phase: 'refine', open: false, reason: 'left its phase' } } };
+  const r = await doneCheck({ env: env('PROJ-7') });
+  assert.equal(r.phase, 'refine');
+  assert.equal(r.open, false);
 });

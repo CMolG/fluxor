@@ -81,6 +81,19 @@ class HarnessEnrollmentServiceTest {
     }
 
     @Test
+    void aCodeDeletedBetweenTheReadAndTheConsumeLeavesTheDeviceItMadeRevokedAndKeepsItsFamily() {
+        UUID family = UUID.randomUUID();
+        var minted = at(NOW).mint(account, family);
+        enrollments.loseNextConsume = true;
+
+        assertInvalid(() -> at(NOW).redeem(minted.code(), "racer"));
+        assertThat(devices.findByAccount(account)).singleElement().satisfies(d -> {
+            assertThat(d.isRevoked()).isTrue();
+            assertThat(d.signInFamily()).isEqualTo(family);
+        });
+    }
+
+    @Test
     void aMissingOrHostileHostnameStillNamesTheDevice() {
         assertThat(at(NOW).redeem(at(NOW).mint(account).code(), null).device().name())
                 .isEqualTo("fluxor-sync on an unnamed machine");

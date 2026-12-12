@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULTS } from '../scripts/lib/context.mjs';
-import { due, enabled, liaisonSlot, liaisonSpawn, openCommand, parse } from '../scripts/lib/liaison.mjs';
+import { due, enabled, liaisonSlot, liaisonSpawn, openCommand, parse, sweepSpawn } from '../scripts/lib/liaison.mjs';
 import { tick } from '../scripts/lib/supervisor.mjs';
 
 describe('liaison pieces', () => {
@@ -46,7 +46,7 @@ describe('liaison pieces', () => {
 
 describe('the liaison in a poll', () => {
   const flush = () => new Promise((r) => setImmediate(r));
-  function world(slotCount, command = 'summon') {
+  function world(slotCount, command = 'summon', standby = false) {
     const runs = [];
     const opened = [];
     const logs = [];
@@ -77,7 +77,7 @@ describe('the liaison in a poll', () => {
       openUrl: (url) => opened.push(url),
     };
     const ctx = { config: { ...DEFAULTS, pollSeconds: 0, remote: 'origin', env: {}, ...(command ? { liaison: { command } } : {}) } };
-    let state = { machine: 'box', target: 't', source: 's', slots: Array.from({ length: slotCount }, (_, i) => ({ n: i + 1, worktree: `/wt/${i + 1}`, setup: 'done' })) };
+    let state = { machine: 'box', target: 't', source: 's', standby, slots: Array.from({ length: slotCount }, (_, i) => ({ n: i + 1, worktree: `/wt/${i + 1}`, setup: 'done' })) };
     return {
       runs, opened, logs, ctx,
       answer: (a) => (answer = a),
@@ -104,6 +104,14 @@ describe('the liaison in a poll', () => {
     w.advance(60_000);
     await w.poll();
     assert.equal(w.runs.length, 2);
+  });
+
+  test('a supervisor in standby (the board\x27s Stop) never runs it, so no round is kept asked for (JAVA-1534)', async () => {
+    const w = world(2, 'summon', true);
+    await w.poll();
+    w.advance(61_000);
+    await w.poll();
+    assert.equal(w.runs.length, 0);
   });
 
   test('with one slot, or no command, it never runs', async () => {
@@ -159,5 +167,29 @@ describe('liaisonSpawn', () => {
     assert.equal(file, 'sh');
     assert.deepEqual(args, ['-c', 'cmd']);
     assert.equal(o.cwd, '/r');
+  });
+});
+
+describe('sweepSpawn', () => {
+  const ctx = { distro: 'Ubuntu', root: '/r', fs: (p) => p };
+
+  test('only status commands get a host-side timeout', () => {
+    assert.equal(liaisonSpawn(ctx, 'c', {}, {})[2].timeout, 30_000);
+    assert.equal(sweepSpawn(ctx, 'c', {}, {})[2].timeout, undefined);
+  });
+
+  test('behind a distro the request and its deadline cross WSLENV', () => {
+    const env = { AUTOLOOP_SWEEP_REQUEST: 'x', AUTOLOOP_SWEEP_DEADLINE_MS: '1000' };
+    const [file, args, o] = sweepSpawn(ctx, 'node a.mjs', env, {});
+    assert.equal(file, 'wsl.exe');
+    assert.match(o.env.WSLENV, /AUTOLOOP_SWEEP_DEADLINE_MS/);
+    assert.ok(!args.join(' ').includes('$'));
+  });
+
+  test('the native launcher runs from the project root without a host timeout', () => {
+    const [file, , o] = sweepSpawn({ root: '/r', fs: (p) => p }, 'c', {}, {});
+    assert.equal(file, 'sh');
+    assert.equal(o.cwd, '/r');
+    assert.equal(o.timeout, undefined);
   });
 });

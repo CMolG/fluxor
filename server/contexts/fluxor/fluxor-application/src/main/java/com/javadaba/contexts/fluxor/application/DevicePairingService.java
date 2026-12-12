@@ -69,6 +69,8 @@ public class DevicePairingService {
     private static final int PIN_BOUND = 1_000_000;
     private static final Duration PAIRING_TTL = Duration.ofSeconds(120);
     private static final int MAX_AUTH_ATTEMPTS = 5;
+    /** How long after an unlink the person can still undo it. */
+    static final Duration UNDO_WINDOW = Duration.ofSeconds(30);
     private static final Duration LOCKOUT = Duration.ofSeconds(60);
     private static final Duration ATTEMPT_STATE_IDLE = Duration.ofMinutes(15);
     private static final String DUMMY_COMPARAND = "0".repeat(64);
@@ -148,7 +150,8 @@ public class DevicePairingService {
         secureCompare(pairingToken != null ? pairingToken : (pin != null ? pin : ""), DUMMY_COMPARAND);
 
         if (ipState.isLockedOut(now) || globalAttempts.isLockedOut(now)) {
-            throw new PairingClaimException();
+            long wait = Math.max(ipState.secondsLeft(now), globalAttempts.secondsLeft(now));
+            throw new PairingClaimException(PairingClaimException.Reason.LOCKED_OUT, wait);
         }
 
         Optional<FluxorPairing> found = (pairingToken != null && !pairingToken.isBlank())
@@ -158,7 +161,10 @@ public class DevicePairingService {
         if (found.isEmpty() || found.get().status() != PairingStatus.PENDING || found.get().isExpired(now)) {
             ipState.recordFailure(now);
             globalAttempts.recordFailure(now);
-            throw new PairingClaimException();
+            boolean ranOut = found.isPresent() && found.get().status() == PairingStatus.PENDING;
+            throw ranOut
+                    ? new PairingClaimException(PairingClaimException.Reason.EXPIRED, 0)
+                    : new PairingClaimException();
         }
 
         FluxorPairing pairing = found.get();
@@ -210,7 +216,21 @@ public class DevicePairingService {
     }
 
     public void revokeDevice(UUID accountId, UUID deviceId) {
-        devices.revoke(deviceId, accountId, Instant.now(clock));
+        Instant now = clock.instant();
+        devices.unlink(deviceId, accountId, now, now.plus(UNDO_WINDOW));
+    }
+
+    /**
+     * Brings an unlinked computer back, only within {@link #UNDO_WINDOW} of the unlink. Until then its
+     * token stays refused (the authenticator reads {@code revoked_at}), so Undo never widens access: it
+     * only restores what the person just removed.
+     */
+    public boolean restoreDevice(UUID accountId, UUID deviceId) {
+        return devices.restore(deviceId, accountId, clock.instant());
+    }
+
+    public int purgeExpiredUnlinks() {
+        return devices.deleteExpiredUnlinks(clock.instant());
     }
 
     private Optional<FluxorPairing> resolveByPin(String pin) {
@@ -256,6 +276,10 @@ public class DevicePairingService {
 
         synchronized boolean isLockedOut(Instant now) {
             return lockedUntil.isAfter(now);
+        }
+
+        synchronized long secondsLeft(Instant now) {
+            return isLockedOut(now) ? Math.max(1, Duration.between(now, lockedUntil).toSeconds()) : 0;
         }
 
         synchronized void recordFailure(Instant now) {

@@ -72,6 +72,35 @@ class McpJsonRpcServerTest {
     }
 
     @Test
+    void anImageAnswerCarriesItsFieldsAsTextAndThePictureAsAnImageBlock() {
+        McpOperationRegistry<String> pictures = new McpOperationRegistry<>(List.of(new McpOperation<>(
+                "notes.picture", "Answers a picture", McpOperation.READ, "demo:read",
+                McpSchemas.schema(Map.of(), List.of()), Map.of(),
+                (caller, params) -> McpImage.of(Map.of("name", "dot.png"), "image/png", new byte[]{1, 2, 3}))));
+        McpJsonRpcServer.Backend pictureBackend = new McpJsonRpcServer.Backend() {
+            @Override
+            public List<McpOperationView> discover(String filter) {
+                return pictures.discover(filter).stream().map(McpOperation::view).toList();
+            }
+
+            @Override
+            public Object query(String operation, JsonNode params) {
+                return pictures.query("ana", operation, params);
+            }
+        };
+        JsonNode result = server.handle(MAPPER.valueToTree(Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/call",
+                "params", Map.of("name", "query", "arguments", Map.of("operation", "notes.picture", "params",
+                        Map.of())))),
+                pictureBackend).body().get("result");
+
+        assertThat(result.at("/content/0/type").asText()).isEqualTo("text");
+        assertThat(result.at("/structuredContent/name").asText()).isEqualTo("dot.png");
+        assertThat(result.at("/content/1/type").asText()).isEqualTo("image");
+        assertThat(result.at("/content/1/mimeType").asText()).isEqualTo("image/png");
+        assertThat(result.at("/content/1/data").asText()).isEqualTo("AQID");
+    }
+
+    @Test
     void paramsThatBreakTheSchemaComeBackAsAToolErrorWithThePath() {
         JsonNode result = tool("query", Map.of("operation", "notes.echo", "params", Map.of()));
 

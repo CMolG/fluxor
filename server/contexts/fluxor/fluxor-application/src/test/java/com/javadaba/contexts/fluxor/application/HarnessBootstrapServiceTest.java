@@ -58,7 +58,7 @@ class HarnessBootstrapServiceTest {
     void aHarnessFromALocalCatalogCountsAsSetUp() {
         for (Product product : new Product[]{FLUXOR, OFFICIUM}) {
             assertThat(instructions(product)).as(product.name())
-                    .contains("`.harness/fluxor.json` or `.harness/harness.json` exists");
+                    .contains("`S/fluxor.json` or `H/harness.json` exists");
         }
     }
 
@@ -72,8 +72,8 @@ class HarnessBootstrapServiceTest {
         for (Product product : new Product[]{FLUXOR, OFFICIUM}) {
             assertThat(instructions(product)).as(product.name())
                     .contains(
-                            "In every session, check whether `.harness/fluxor.json` or `.harness/harness.json` exists",
-                            "- Exists: set up, or declined. Say nothing about it.",
+                            "In every session, check whether `S/fluxor.json` or `H/harness.json` exists",
+                            "- Exists: set up, or declined. Say nothing.",
                             "- Missing: do the user's request first, then end your first answer of the session "
                                     + "with step 2's question, once. Step 1 runs only on a yes.",
                             "\"Configure " + product.name() + "\", in any words, starts at step 2 right away.",
@@ -90,8 +90,8 @@ class HarnessBootstrapServiceTest {
      */
     private static final int CLAUDE_CODE_INSTRUCTIONS_LIMIT = 2_048;
 
-    /** Room for a reworded step before the limit cuts the last one again (117 left after JAVA-833). */
-    private static final int HEADROOM = 100;
+    /** Room for a reworded step before the limit cuts the last one again (117 left after JAVA-833; 50 after JAVA-1736 named Node.js). */
+    private static final int HEADROOM = 50;
 
     @Test
     void everyProductsTextFitsWhatClaudeCodeKeepsWithStepFiveLast() {
@@ -104,6 +104,22 @@ class HarnessBootstrapServiceTest {
             assertThat(text).as(product.name()).contains("approve <key>`")
                     .endsWith("add `--consented` only if they say yes.\n");
         }
+    }
+
+    /** card://JAVA-2194: a project may choose its harness folder and keep Fluxor's state apart. */
+    @Test
+    void theTextNamesTheHarnessFolderOverride() {
+        for (Product product : new Product[]{FLUXOR, OFFICIUM}) {
+            assertThat(instructions(product)).as(product.name()).contains(
+                    "`harnessDir` in the git root's `.fluxor.local.json`", "S: its `localDir`, else H",
+                    "`python3 S/bin/fluxor-sync.py pull`", "write `S/fluxor.json`");
+        }
+    }
+
+    /** card://JAVA-1736: Officium's setup names the Node.js the usage hook needs. */
+    @Test
+    void officiumTextNamesTheNodeRequirement() {
+        assertThat(instructions(OFFICIUM)).contains("Needs Python 3 and Node.js 20+");
     }
 
     /** The text with the product's two passages blanked out: what is left is shared, but for the name. */

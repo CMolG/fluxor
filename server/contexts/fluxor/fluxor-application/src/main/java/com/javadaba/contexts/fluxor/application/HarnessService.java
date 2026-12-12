@@ -36,6 +36,10 @@ public class HarnessService {
     private final OfficiumProjects officium;
     private final Clock clock;
 
+    /** Null in Fluxor's own tests, which tell nobody. */
+    @Inject
+    jakarta.enterprise.event.Event<HarnessProjectCreated> created;
+
     @Inject
     public HarnessService(HarnessRepository harness, OfficiumProjects officium) {
         this(harness, officium, Clock.systemUTC());
@@ -86,6 +90,7 @@ public class HarnessService {
         HarnessProject project = new HarnessProject(UUID.randomUUID(), accountId, name.trim(), officiumProjectId,
                 0, Instant.now(clock));
         harness.insertProject(project);
+        HarnessProjectCreated.tell(created, accountId);
         return project;
     }
 
@@ -115,9 +120,7 @@ public class HarnessService {
      */
     public List<SharedProject> projects(UUID accountId) {
         List<SharedProject> result = new ArrayList<>();
-        for (HarnessProject own : harness.findProjects(accountId)) {
-            result.add(new SharedProject(own, HarnessAccess.OWNER, null));
-        }
+        harness.findProjects(accountId).forEach(own -> result.add(new SharedProject(own, HarnessAccess.OWNER, null)));
         Map<UUID, String> boards = officium.accessibleProjects(accountId).stream()
                 .collect(Collectors.toMap(OfficiumProjects.Board::id, OfficiumProjects.Board::name, (a, b) -> a));
         for (HarnessProject linked : harness.findByOfficiumProjects(boards.keySet())) {
@@ -196,12 +199,8 @@ public class HarnessService {
             Map<String, Object> params = change.params() == null ? Map.of() : change.params();
             HarnessProjectItem existing = current.get(item.key());
             boolean carried = existing != null && existing.active();
-            if (item.own() && item.ownership().retired() && !carried) {
-                throw new FluxorException("harness_item_retired",
-                        item.key() + " is retired: the projects carrying it keep it, no new one adds it", 422);
-            }
-            // An own item put with no version follows its author's next versions (JAVA-750).
-            boolean follows = item.own() && change.version() == null;
+            HarnessPutRules.requireAddable(item, carried);
+            boolean follows = HarnessPutRules.follows(item, change);
             if (carried && existing.itemVersion() == item.version() && existing.params().equals(params)
                     && existing.followsLatest() == follows) {
                 continue;
@@ -223,9 +222,16 @@ public class HarnessService {
 
     /** Adds every item the preset lists, with the preset's default params, as one revision. */
     public ProjectHarness applyPreset(UUID accountId, UUID projectId, String presetKey, long expectedRevision) {
+        return applyPreset(accountId, projectId, presetKey, expectedRevision, Map.of());
+    }
+
+    /** The same, with params the preset's items take as written ({@link PresetParams}, card://JAVA-2146). */
+    public ProjectHarness applyPreset(UUID accountId, UUID projectId, String presetKey, long expectedRevision,
+            Map<String, String> extra) {
         requireEditable(accountId, projectId);
         HarnessAudience audience = audience(accountId);
-        List<ItemChange> visible = PresetItems.of(requireVisiblePreset(presetKey, audience)).stream()
+        List<ItemChange> visible = PresetItems.of(requireVisiblePreset(presetKey, audience),
+                PresetParams.checked(extra)).stream()
                 .filter(c -> harness.findItem(c.key(), c.version()).map(audience::canSee).orElse(false)).toList();
         return update(accountId, projectId, expectedRevision, visible, List.of());
     }
@@ -374,7 +380,14 @@ public class HarnessService {
     private record Readable(HarnessProject project, HarnessAccess access) {
     }
 
-    public record ItemChange(String key, Integer version, Map<String, Object> params) {
+    /**
+     * One put. A market item follows the catalog's newest row only when {@code follow} is true (JAVA-2325);
+     * a version always pins. An own item with no version follows its author, as before.
+     */
+    public record ItemChange(String key, Integer version, Map<String, Object> params, Boolean follow) {
+        public ItemChange(String key, Integer version, Map<String, Object> params) {
+            this(key, version, params, null);
+        }
     }
 
     /** A project item with the catalog version it points at. */

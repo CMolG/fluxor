@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/step.schema.json",
+  "id": "systema-judge",
+  "kind": "step",
+  "version": "1.0.0",
+  "icon": "MdGavel",
+  "iconLibrary": "react-icons/md",
+  "description": "Judges one dimension no tool can measure (architecture modularity) against an anchored rubric and answers a schema-valid output, or unknown, never a low score for missing evidence.",
+  "tags": [
+    "quality",
+    "observability",
+    "judge",
+    "atomic"
+  ]
+}

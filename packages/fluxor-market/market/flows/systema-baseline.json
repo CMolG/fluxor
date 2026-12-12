@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schemas/flow.schema.json",
+  "id": "systema-baseline",
+  "kind": "flow",
+  "version": "1.1.0",
+  "stability": "experimental",
+  "recommendedComplexity": "low",
+  "cost": "finite",
+  "icon": "MdQueryStats",
+  "iconLibrary": "react-icons/md",
+  "description": "Records a control branch's baseline quality snapshot in Systema by hand, for a session that cannot run the systema skill's script.",
+  "tags": [
+    "quality",
+    "observability",
+    "baseline",
+    "finite"
+  ],
+  "steps": [
+    {
+      "id": "find-baseline-commit",
+      "prompt": "Find the commit the control branch forked from its base ref (git merge-base) and its tree"
+    },
+    {
+      "id": "record-branch-and-snapshot",
+      "prompt": "Open the branch and start a snapshot of that commit; a completed snapshot of the same tree is reused as it is"
+    },
+    {
+      "id": "collect-test-facts",
+      "prompt": "Take the test facts only from an attestation made on exactly that commit, otherwise record not-measured with the reason"
+    },
+    {
+      "id": "judge-architecture",
+      "prompt": "Judge the architecture modularity against the anchored rubric and keep the answer only when it validates; otherwise leave modularity not measured"
+    },
+    {
+      "id": "submit-and-complete",
+      "prompt": "Submit the measured sub-metrics without any total, then complete the snapshot"
+    }
+  ]
+}

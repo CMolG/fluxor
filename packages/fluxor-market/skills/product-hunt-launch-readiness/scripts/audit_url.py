@@ -207,6 +207,8 @@ class PageParser(HTMLParser):
         self.text = []
         self._skip = []
         self._in_title = False
+        self._title_done = False
+        self._svg_depth = 0
         self._anchor = None
         self._heading = None
         self._button = None
@@ -219,8 +221,11 @@ class PageParser(HTMLParser):
             self.ids.add(a["id"])
         if tag == "html":
             self.lang = a.get("lang")
+        elif tag == "svg":
+            self._svg_depth += 1
         elif tag == "title":
-            self._in_title = True
+            # The document title is the first <title> outside any <svg>; an SVG <title> names that graphic.
+            self._in_title = self._svg_depth == 0 and not self._title_done
         elif tag == "meta":
             self.metas.append(a)
         elif tag == "link":
@@ -251,13 +256,17 @@ class PageParser(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        if tag in ("script", "a", "button", "form", "h1", "h2", "h3", "title", "iframe") or tag in SKIP_TEXT_TAGS:
+        if tag in ("script", "a", "button", "form", "h1", "h2", "h3", "title", "iframe", "svg") or tag in SKIP_TEXT_TAGS:
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag):
         if self._skip and tag == self._skip[-1]:
             self._skip.pop()
-        if tag == "title":
+        if tag == "svg":
+            self._svg_depth = max(0, self._svg_depth - 1)
+        elif tag == "title":
+            if self._in_title:
+                self._title_done = True
             self._in_title = False
         elif tag == "a" and self._anchor is not None:
             self._anchor["text"] = " ".join(" ".join(self._anchor["text"]).split())

@@ -17,6 +17,10 @@ public final class McpSchemas {
         return JsonSchema.ordered("type", "string");
     }
 
+    public static SequencedMap<String, Object> string(String description) {
+        return JsonSchema.ordered("type", "string", "description", description);
+    }
+
     public static SequencedMap<String, Object> stringEnum(String... values) {
         return JsonSchema.ordered("type", "string", "enum", List.of(values));
     }

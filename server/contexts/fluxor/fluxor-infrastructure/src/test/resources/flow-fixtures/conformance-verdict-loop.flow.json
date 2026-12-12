@@ -1,0 +1,21 @@
+{
+  "version": "1",
+  "format": "fluxor-flow",
+  "id": "conformance-verdict-loop",
+  "name": "Conformance Verdict Loop",
+  "rootStepId": "draft",
+  "steps": [
+    { "id": "draft", "type": "llm_call", "prompt": "Write a draft.", "dependsOn": [], "tools": [] },
+    { "id": "review", "type": "llm_call", "prompt": "Grade the draft: PASS or NEEDS_IMPROVEMENT.", "dependsOn": ["draft"], "tools": [] },
+    { "id": "ship", "type": "llm_call", "prompt": "Publish the passing draft.", "dependsOn": ["review"], "tools": [] }
+  ],
+  "loops": [
+    {
+      "id": "loop-1",
+      "sourceStepId": "review",
+      "targetStepId": "draft",
+      "maxIterations": 5,
+      "exit": { "evaluatorStepId": "review", "verdict": "PASS", "rubric": "Passes at 8 of 10 against the brief." }
+    }
+  ]
+}

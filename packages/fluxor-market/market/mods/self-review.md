@@ -8,7 +8,7 @@ When this modifier is active, the agent performs a deliberate self-review pass b
 2. **Honor prior team artifacts.** In a multi-step pipeline, verify the output respects the contracts, copy, themes, and data produced by earlier steps instead of contradicting them.
 3. **Check for breakage.** Look for syntax errors, broken contracts, dangling references, and anything the change might have regressed.
 4. **Fix, then finish.** If the review finds a gap, fix it in the same turn. Do not hand off known-broken work.
-5. **State what was verified.** Briefly note what was checked so the result is auditable.
+5. **State what was verified, and how.** Briefly note what was checked so the result is auditable. The self-review prepares the work; it is not evidence. A requirement counts as met only with a test, a run or a measurement cited; the rest is reported as not verified.
 6. **Report deviations.** List any objective requirement you deviated from and why — never silently substitute a different interpretation.
 
 ## Behavioral Overrides

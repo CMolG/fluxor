@@ -32,6 +32,17 @@ public interface HarnessOwnItemRepository {
     /** The active project items that carry the key and follow its newest version. */
     List<HarnessProjectItem> followers(String key);
 
+    /**
+     * A market item a project follows whose newest catalog row is newer than the version it pins
+     * (card://JAVA-2325), with the market versions of both rows, which the caller compares.
+     */
+    record MarketFollower(HarnessProjectItem item, int newestVersion, String pinnedMarketVersion,
+            String newestMarketVersion) {
+    }
+
+    /** Every active market item a project follows whose pinned version is below the catalog's newest row. */
+    List<MarketFollower> marketFollowersBehind();
+
     /** Which of these sha256 the blob store already holds (card://JAVA-2007): those are never sent again. */
     java.util.Set<String> knownBlobs(Collection<String> sha256s);
 

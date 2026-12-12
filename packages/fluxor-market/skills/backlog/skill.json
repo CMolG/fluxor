@@ -2,7 +2,7 @@
   "$schema": "../../schemas/skill.schema.json",
   "id": "backlog",
   "kind": "skill",
-  "version": "1.41.0",
+  "version": "1.74.1",
   "packaging": "traditional",
   "description": "A provider-agnostic session protocol for an MCP-backed backlog: resume before pick, unblock the sprint before leaving it, a ready card before an action plan, action plan before code, status reports, review before done, human walls, and Radar-style card references in code and commits. Officium is the first adapter.",
   "tags": [

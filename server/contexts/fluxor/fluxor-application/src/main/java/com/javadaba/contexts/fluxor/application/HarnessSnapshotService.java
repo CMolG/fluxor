@@ -224,6 +224,7 @@ public class HarnessSnapshotService {
                             + name);
         }
         Map<String, Object> content = new TreeMap<>(params);
+        content.remove(OFFICIUM_PROJECT_ID); // a given id fills {{OFFICIUM_PROJECT_ID}}; it is no config key
         if (content.get("projectId") instanceof String id && !content.containsKey("project")) {
             content.remove("projectId");
             content.put("project", Map.of("id", id));

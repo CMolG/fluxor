@@ -1,0 +1,36 @@
+{
+  "$schema": "../../schemas/flow.schema.json",
+  "id": "routing",
+  "kind": "flow",
+  "version": "1.0.0",
+  "stability": "experimental",
+  "recommendedComplexity": "medium",
+  "cost": "finite",
+  "icon": "MdAccountTree",
+  "iconLibrary": "react-icons/md",
+  "description": "Classify the input, then send it to the step that handles that kind of work. Use the answer route for questions and the spec route for feature requests.",
+  "tags": [
+    "pattern",
+    "finite"
+  ],
+  "steps": [
+    {
+      "id": "classify",
+      "prompt": "Choose the spec route for a feature request. Use the answer route for questions and anything else."
+    },
+    {
+      "id": "answer",
+      "prompt": "Answer the question with the information available.",
+      "prevStepIds": [
+        "classify"
+      ]
+    },
+    {
+      "id": "spec",
+      "prompt": "Turn the feature request into a specification with acceptance criteria.",
+      "prevStepIds": [
+        "classify"
+      ]
+    }
+  ]
+}

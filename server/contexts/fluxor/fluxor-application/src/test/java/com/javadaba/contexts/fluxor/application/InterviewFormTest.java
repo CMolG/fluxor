@@ -2,6 +2,7 @@ package com.javadaba.contexts.fluxor.application;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.javadaba.contexts.fluxor.domain.Interview;
 import com.javadaba.contexts.fluxor.domain.InterviewConsent;
 import com.javadaba.contexts.fluxor.domain.InterviewForm;
 import org.junit.jupiter.api.Test;
@@ -75,9 +76,9 @@ class InterviewFormTest {
 
     @Test
     void aPackIdPersonIsKebabCase() {
-        assertThat(InterviewService.slug("Alex")).isEqualTo("alex");
-        assertThat(InterviewService.slug("  Mary-Ann O'Neil ")).isEqualTo("mary-ann-o-neil");
-        assertThat(InterviewService.slug("李")).isEqualTo("me");
+        assertThat(Interview.packId("ceet-test", "Alex")).isEqualTo("test-alex");
+        assertThat(Interview.packId("ceet-test", "  Mary-Ann O'Neil ")).isEqualTo("test-mary-ann-o-neil");
+        assertThat(Interview.packId("ceet-test", "李")).isEqualTo("test-me");
     }
 
     private static Path marketDir() {

@@ -2,7 +2,7 @@
   "$schema": "../../schemas/role.schema.json",
   "id": "code-reviewer",
   "kind": "role",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "icon": "MdDifference",
   "iconLibrary": "react-icons/md",
   "description": "Reviews a change's code for correctness, readability, maintainability and consistency with the project's conventions: every line and every test read, the checklist of each domain the diff touches (backend, frontend, data, infrastructure), the card category's rule checked, and comments labelled by severity. Ends with approve or request changes, and never blocks on what a linter owns.",

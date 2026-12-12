@@ -1,0 +1,37 @@
+{
+  "baseRef": "origin/main",
+  "composeFiles": [
+    "javadaba-api/ops/docker/docker-compose.yml"
+  ],
+  "coverage": {
+    "budgetMinutes": 30,
+    "e2eBudgetMinutes": 20
+  },
+  "gate": {
+    "coverageDropPoints": 0.5,
+    "noNewRatchetDebt": true,
+    "noRedSuite": true,
+    "mutationScore": 70,
+    "noNewDuplicatedBlock": true,
+    "noNewComplexFunction": true
+  },
+  "mutation": {
+    "budgetMinutes": 30
+  },
+  "duplication": {
+    "minLines": 5,
+    "minTokens": 50
+  },
+  "complexity": {
+    "threshold": 15
+  },
+  "debt": {
+    "ratchet": 30,
+    "duplicated-block": 10,
+    "complex-function": {
+      "base": 5,
+      "perPoint": 1
+    },
+    "dead-export": 5
+  }
+}

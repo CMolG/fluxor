@@ -114,6 +114,7 @@ the root), so `"@acme/app-*"` and `"apps/*"` both work.
 | `route.maven.root` | root `pom.xml`, else the top-level `pom.xml` files found | Reactor root directory (or a list of them). Modules are read recursively from `<module>` entries. |
 | `route.maven.contexts` | none | Directory glob(s), one directory per bounded context (e.g. `"backend/contexts/*"`). Without it, each module whose directory ends in `domainSuffix` is a context, with its sibling `<ctx>-*` modules as layers. |
 | `route.maven.domainSuffix` | `"-domain"` | Marks the module whose types are the context's vocabulary. |
+| `route.maven.packages` | none | Directory glob(s) of feature packages inside a module (an app's `account` package): `route` targets searched after the contexts. A query word equal to a context's name scopes the search to that context first. |
 | `route.maven.expectedLayers` | `[]` | e.g. `["domain", "application", "infrastructure"]`. Contexts missing one are flagged in `route`. |
 | `route.maven.excludeTypePaths` | `[]` | Path globs of type files left out of the vocabulary (e.g. `"**/ports/**"`). |
 | `route.packages` | `[]` | Package globs whose exported `class`/`interface`/`type`/`enum` names form a vocabulary (TypeScript routing). Test and story files are skipped. |

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../schemas/hook.schema.json",
+  "id": "officium-micro-sweep",
+  "kind": "hook",
+  "version": "1.0.0",
+  "description": "Inside a loop session sweeping an epic, after each completed checkpoint, closes the session once it built the configured number of checkpoints or its context grew past the configured tokens, so the supervisor restarts the sweep on the same claim with a fresh context.",
+  "tags": [
+    "officium",
+    "autoloop",
+    "agents"
+  ],
+  "event": "postTool",
+  "tools": [
+    "any"
+  ],
+  "timeoutMs": 15000,
+  "requires": {
+    "atoms": [
+      "autoloop"
+    ]
+  },
+  "sends": null
+}

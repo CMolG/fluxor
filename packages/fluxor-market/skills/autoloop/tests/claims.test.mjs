@@ -1,12 +1,13 @@
 // Two sessions racing for the same card: exactly one takes it, the other works a different one.
+import { mkdtempSync } from '../../../tools/test-fixtures/temp-dir.mjs';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs, { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claimFirst, list, refresh, release } from '../scripts/lib/claims.mjs';
+import { ASIDE, claimFirst, list, refresh, release, setAside, takeBack } from '../scripts/lib/claims.mjs';
 
 const LIB = new URL('../scripts/lib/claims.mjs', import.meta.url).href;
 const dir = () => join(mkdtempSync(join(tmpdir(), 'claims-')), 'claims');
@@ -183,5 +184,46 @@ describe('claims', () => {
 
   test('anything that is not a card key is refused', () => {
     assert.throws(() => claimFirst(dir(), ['../etc'], { slot: 1 }), /not a card key/);
+  });
+});
+
+// card://JAVA-2642: a stalled unit its slot claims is set aside while other work is there, and taken back after.
+describe('a claim set aside', () => {
+  const T = 1_800_000_000_000;
+
+  test('is held by no slot until its cooldown ends, and no other slot can claim it meanwhile', () => {
+    const d = dir();
+    claimFirst(d, ['JAVA-9'], { slot: 1, now: T });
+    assert.equal(setAside(d, 'JAVA-9', { slot: 1, until: T + 4 * 3_600_000, now: T }), true);
+    const [held] = list(d, { now: T + 3 * 3_600_000 });
+    assert.equal(held.slot, ASIDE);
+    assert.equal(held.stale, false, 'no beat keeps it, its cooldown does');
+    assert.equal(claimFirst(d, ['JAVA-9'], { slot: 2, now: T + 3 * 3_600_000 }).key, null);
+    assert.equal(claimFirst(d, ['JAVA-9'], { slot: 2, now: T + 4 * 3_600_000 + 1 }).key, 'JAVA-9', 'stale once it ends');
+  });
+
+  test('only by the slot that holds it', () => {
+    const d = dir();
+    claimFirst(d, ['JAVA-9'], { slot: 1, now: T });
+    assert.equal(setAside(d, 'JAVA-9', { slot: 2, until: T + 60_000, now: T }), false);
+    assert.equal(list(d, { now: T })[0].slot, '1');
+  });
+
+  test('is taken back by a slot with nothing else, as an ordinary claim of that slot', () => {
+    const d = dir();
+    claimFirst(d, ['JAVA-9'], { slot: 1, now: T });
+    setAside(d, 'JAVA-9', { slot: 1, until: T + 60_000, now: T });
+    assert.equal(takeBack(d, { slot: '2', now: T + 1000 }), 'JAVA-9');
+    const [held] = list(d, { now: T + 1000 });
+    assert.equal(held.slot, '2');
+    assert.equal(held.until, undefined, 'a beat keeps it again');
+    assert.equal(takeBack(d, { slot: '3', now: T + 1000 }), null, 'nothing else is aside');
+  });
+
+  test('is not taken back once its cooldown ended', () => {
+    const d = dir();
+    claimFirst(d, ['JAVA-9'], { slot: 1, now: T });
+    setAside(d, 'JAVA-9', { slot: 1, until: T + 60_000, now: T });
+    assert.equal(takeBack(d, { slot: '2', now: T + 60_001 }), null);
   });
 });

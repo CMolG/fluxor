@@ -62,8 +62,8 @@ export function openCommand(platform, env, url) {
  * distro the root is a UNC path Windows cannot use as a cwd, so it goes through `wsl.exe` (a login
  * shell, as `setup` does) and `env` crosses by WSLENV; otherwise `sh -c` in the root.
  */
-export function liaisonSpawn(ctx, command, env, processEnv) {
-  const base = { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 30_000 };
+export function liaisonSpawn(ctx, command, env, processEnv, { timeoutMs = 30_000, detached = false } = {}) {
+  const base = { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: timeoutMs };
   if (ctx.distro) {
     return [
       'wsl.exe',
@@ -71,5 +71,11 @@ export function liaisonSpawn(ctx, command, env, processEnv) {
       { ...base, env: withWslenv({ ...processEnv, ...env }, Object.keys(env)) },
     ];
   }
-  return ['sh', ['-c', command], { ...base, cwd: ctx.fs(ctx.root), env: { ...processEnv, ...env } }];
+  return ['sh', ['-c', command], { ...base, ...(detached ? { detached: true } : {}), cwd: ctx.fs(ctx.root), env: { ...processEnv, ...env } }];
+}
+
+/** The distro owns the deadline and cleanup. A host timeout could kill its launcher before either. */
+export function sweepSpawn(ctx, command, env, processEnv) {
+  const [file, args, { timeout, ...options }] = liaisonSpawn(ctx, command, env, processEnv);
+  return [file, args, options];
 }

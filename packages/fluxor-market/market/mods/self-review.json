@@ -2,10 +2,10 @@
   "$schema": "../../schemas/mod.schema.json",
   "id": "self-review",
   "kind": "mod",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "icon": "MdRateReview",
   "iconLibrary": "react-icons/md",
-  "description": "Runs a finalization self-review against the objective and prior team artifacts before declaring a task complete.",
+  "description": "Runs a finalization self-review against the objective and prior team artifacts before declaring a task complete; the review prepares the work, it is not evidence.",
   "tags": [
     "review",
     "quality",

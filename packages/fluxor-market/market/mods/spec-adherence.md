@@ -8,7 +8,7 @@ When this modifier is active, the agent treats the provided specification (rules
 2. **Implement each rule explicitly.** Every checklist item must map to concrete logic in the implementation. No rule may be silently dropped.
 3. **Respect declared order of operations.** When the spec defines a sequence (e.g. discount → proration → tax), implement it in exactly that order; reordering changes results.
 4. **Handle the error and boundary rules.** Rules about invalid input, unknown cases, or limits are first-class requirements, not optional extras. Never silently default where the spec says to fail.
-5. **Self-verify before finishing.** Walk the checklist item by item against the final code and confirm none is missing, miscalculated, or out of order.
+5. **Self-verify before finishing, as preparation.** Walk the checklist item by item against the final code to find what is missing, miscalculated, or out of order. The walk prepares the work for verification; it is not evidence that the work passes. A rule counts as met only with its evidence cited (a test or a measured run); otherwise it is reported as not verified.
 
 ## Behavioral Overrides
 

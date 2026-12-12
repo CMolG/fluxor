@@ -38,6 +38,9 @@ if (-not $machine) {
 if ($machine -notmatch $safe) { $machine = '' }
 
 if ($provider -eq 'officium') {
+    if ($json.officiumAccess -eq 'isolated-agent') {
+        'Use one fresh low-cost agent per Officium call, including discovery and writes. In Codex, send a JSON request on stdin to node .harness/skills/autoloop/scripts/officium-agent.mjs for supported reads. For other calls use a fresh Luna (fork_turns=none) or Claude Haiku with the same connector and permissions. Give it OFFICIUM_SINGLE_CALL, the exact operation, arguments and requested fields. A child assigned OFFICIUM_SINGLE_CALL executes only that call once and returns compact facts, evidence references or its error. Reuse an existing receipt when it answers the question.'
+    }
     $id = if ($project) { $project } else { '<discover it: cards are under a project>' }
     $m = if ($machine) { $machine } else { '<this machine>' }
     @(

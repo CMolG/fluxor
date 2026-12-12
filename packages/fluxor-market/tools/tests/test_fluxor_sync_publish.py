@@ -101,6 +101,7 @@ def serve(store: Store):
 class Publish(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = self.tmp / "project"
         (self.root / ".harness").mkdir(parents=True)
         self.store = Store()
@@ -113,7 +114,6 @@ class Publish(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.addCleanup(shutil.rmtree, self.tmp, True)
         (self.root / ".harness/fluxor.json").write_text(json.dumps({"projectId": PROJECT, "server": url}))
         fluxor_sync.store_token(url, {"deviceToken": TOKEN, "deviceId": "d1", "name": "test"})
 

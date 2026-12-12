@@ -1,0 +1,48 @@
+{
+  "$schema": "../../schemas/skill.schema.json",
+  "id": "systema",
+  "kind": "skill",
+  "version": "1.9.10",
+  "packaging": "traditional",
+  "description": "Records a baseline quality snapshot when a control branch is opened: it finds the commit the branch forked from, snapshots it in the tracker's Systema observatory (reusing the snapshot of an identical tree), and stores the test facts the commit really has, or says it was not measured.",
+  "tags": [
+    "quality",
+    "observability",
+    "backlog",
+    "automation"
+  ],
+  "domains": [
+    "universal"
+  ],
+  "requires": {
+    "capabilities": [
+      "fs.read",
+      "git",
+      "shell",
+      "network"
+    ],
+    "runtimes": [
+      "node>=18"
+    ]
+  },
+  "config": {
+    "file": "systema.json",
+    "schema": "config.schema.json",
+    "example": "config.example.json"
+  },
+  "tools": [
+    {
+      "name": "systema",
+      "command": [
+        "node",
+        "scripts/systema.mjs"
+      ],
+      "description": "`open` records a control branch and its baseline snapshot; `snapshot <ref>` snapshots one commit; `sweep` compares the branch tip with its current merge-base; `close` records a merged branch."
+    }
+  ],
+  "install": {
+    "exclude": [
+      "tests/**"
+    ]
+  }
+}

@@ -31,6 +31,7 @@ export const DEFAULTS = Object.freeze({
   machineName: 'hostname',
   idleMinutes: 30,
   doneGraceSeconds: 120,
+  endedTurnSeconds: 180,
   pollSeconds: 15,
   startTimeoutSeconds: 120,
   maxFailedStarts: 3,
@@ -40,7 +41,10 @@ export const DEFAULTS = Object.freeze({
   relaunchMarker: '.claude/autoloop.relaunch',
   idleMarker: '.claude/autoloop.idle',
   idleRetryMinutes: 30,
+  envCheckMinutes: 10,
+  syncOwned: ['.codex/hooks.json'],
   claude: { command: 'claude', args: ['--dangerously-skip-permissions'] },
+  codex: { command: 'codex', args: [], local: { args: [] } },
   tiers: { enabled: false },
   env: {},
 });
@@ -58,6 +62,20 @@ export function parsePhases(text) {
   const unknown = asked.filter((p) => !PHASES.includes(p));
   if (unknown.length) return { error: `Unknown phase(s) ${unknown.join(', ')}: use ${PHASES.join(', ')}, or all.` };
   return { phases: PHASES.filter((p) => asked.includes(p)) };
+}
+
+/** The install command for a lockfile found at `root`, in this order; null when there is none. */
+export const SETUP_BY_LOCKFILE = Object.freeze([
+  ['pnpm-lock.yaml', 'pnpm install --frozen-lockfile --prefer-offline'],
+  ['package-lock.json', 'npm ci --prefer-offline'],
+  ['yarn.lock', 'yarn install --frozen-lockfile'],
+  ['bun.lock', 'bun install --frozen-lockfile'],
+  ['bun.lockb', 'bun install --frozen-lockfile'],
+]);
+
+/** `exists(file)` says whether `file` is at the project root; the first lockfile that is wins. */
+export function detectSetup(exists) {
+  return SETUP_BY_LOCKFILE.find(([file]) => exists(file))?.[1] ?? null;
 }
 
 /** WSLENV names every variable a Windows process hands on to the commands it runs in WSL. */
@@ -116,6 +134,12 @@ export function openContext({ root, env = process.env, cwd = process.cwd() } = {
   };
   ctx.config = { ...DEFAULTS, ...(ctx.readJson(`${harness}/config/autoloop.json`) ?? {}) };
   ctx.config.claude = { ...DEFAULTS.claude, ...(ctx.config.claude ?? {}) };
+  ctx.config.codex = { ...DEFAULTS.codex, ...(ctx.config.codex ?? {}), local: { ...DEFAULTS.codex.local, ...(ctx.config.codex?.local ?? {}) } };
+  // No `setup` key: the lockfile says how this project installs. An explicit "" turns it off.
+  if (!('setup' in ctx.config)) {
+    const detected = detectSetup((file) => existsSync(fs(`${gitRoot}/${file}`)));
+    if (detected) ctx.config.setup = detected;
+  }
   return ctx;
 }
 

@@ -104,6 +104,9 @@ final class FluxorMcpHarnessWrites {
                 McpSchemas.schema(JsonSchema.ordered("projectId", FluxorMcpHarnessReads.projectId(),
                         "key", JsonSchema.ordered("type", "string", "description",
                                 "The preset's key, from harness.catalog with kind preset."),
+                        "officiumProjectId", JsonSchema.ordered("type", "string", "description",
+                                "Optional: the id of the Officium Local project this repository's backlog lives "
+                                        + "in (it is in the board URL). It fills the backlog config's project id."),
                         "expectedRevision", expectedRevision()),
                         List.of("projectId", "key", "expectedRevision")),
                 JsonSchema.ordered("projectId", FluxorMcpResource.EXAMPLE_ID, "key", "team.web-app",
@@ -112,8 +115,11 @@ final class FluxorMcpHarnessWrites {
                     UUID projectId = FluxorMcpResource.id(params, "projectId", "harness_project_not_found");
                     String key = params.get("key").asText();
                     List<String> skipped = harness.presetSkips(owner, key);
+                    Map<String, String> extra = params.hasNonNull("officiumProjectId")
+                            ? Map.of("OFFICIUM_PROJECT_ID", params.get("officiumProjectId").asText())
+                            : Map.of();
                     var detail = FluxorJson.HarnessProjectDetailView.of(harness.applyPreset(owner, projectId, key,
-                            params.get("expectedRevision").asLong()));
+                            params.get("expectedRevision").asLong(), extra));
                     return new AppliedPresetView(detail.project(), detail.items(), skipped);
                 });
     }

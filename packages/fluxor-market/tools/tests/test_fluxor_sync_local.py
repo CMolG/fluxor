@@ -6,6 +6,8 @@ Run: python3 -m unittest discover -s tools/tests
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -162,6 +164,124 @@ class LocalStorage(base.Sync):
         self.assertIn("guard.sh", self.read(".claude/settings.json"))
         self.assertIn("@.harness/rules/english.md", self.read("AGENTS.md"))
         self.assertNotIn("fluxor-sync:begin", (self.root / ".git" / "info" / "exclude").read_text())
+
+    # card://JAVA-2234: a worktree inherits its checkout's approvals (ADR 0020: same machine, project, hash)
+
+    def approved_main(self, *hooks):
+        for key in hooks:
+            self.fluxor.hook(key, "preTool", sh=self.GUARD, tools="shell")
+        self.fluxor.wiring(always=("english", *hooks))
+        self.init_local()
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+        code, out = self.run_sync("approve", "--consented", *hooks)
+        self.assertEqual(code, 0, out)
+
+    def worktree(self, name="wt"):
+        tree = self.tmp / name
+        self.git("worktree", "add", "-q", "--detach", str(tree))
+        (tree / ".harness").mkdir(exist_ok=True)
+        shutil.copy(self.root / ".harness/fluxor.json", tree / ".harness/fluxor.json")
+        return tree
+
+    def pull_in(self, tree, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = fluxor_sync.main(["--root", str(tree), *(args or ("pull",))])
+        return code, out.getvalue()
+
+    def test_a_worktree_of_an_approved_checkout_wires_its_hooks_on_its_first_pull(self):
+        self.approved_main("guard")
+        tree = self.worktree()
+
+        code, out = self.pull_in(tree)
+
+        self.assertEqual(code, 0, out)
+        self.assertIn(".harness/hooks/guard.sh", (tree / ".claude/settings.local.json").read_text())
+        self.assertNotIn("approvedHooks", json.loads((tree / ".harness/harness.lock.json").read_text()))
+        self.assertNotIn("@rules/guard.md", (tree / ".harness/agents.md").read_text())
+
+    def test_a_worktree_does_not_inherit_a_hook_whose_hash_differs(self):
+        self.approved_main("guard")
+        self.fluxor.hook("guard", "preTool", sh="#!/bin/sh\necho changed\n", tools="shell")
+        self.fluxor.revision += 1
+        tree = self.worktree()
+
+        code, out = self.pull_in(tree)
+
+        self.assertEqual(code, 0, out)
+        self.assertFalse((tree / ".claude/settings.local.json").exists())
+        self.assertIn("@rules/guard.md", (tree / ".harness/agents.md").read_text())
+
+    def test_a_clone_inherits_no_approval(self):
+        self.approved_main("guard")
+        clone = self.tmp / "clone"
+        self.git("clone", "-q", str(self.root), str(clone), cwd=self.tmp)
+        (clone / ".harness").mkdir(exist_ok=True)
+        shutil.copy(self.root / ".harness/fluxor.json", clone / ".harness/fluxor.json")
+
+        code, out = self.pull_in(clone)
+
+        self.assertEqual(code, 0, out)
+        self.assertFalse((clone / ".claude/settings.local.json").exists())
+
+    def test_the_checkout_itself_inherits_from_nothing(self):
+        self.approved_main("guard")
+
+        self.assertEqual(fluxor_sync.inherited_approvals(self.root, PROJECT), ({}, None))
+
+    def test_a_missing_or_malformed_main_lock_inherits_nothing_and_says_why(self):
+        self.approved_main("guard")
+        tree = self.worktree()
+        lock = self.root / ".harness/harness.lock.json"
+        lock.write_text("{not json")
+
+        approvals, why = fluxor_sync.inherited_approvals(tree, PROJECT)
+        self.assertEqual(approvals, {})
+        self.assertIn("lock", why)
+        lock.unlink()
+        approvals, why = fluxor_sync.inherited_approvals(tree, PROJECT)
+        self.assertEqual(approvals, {})
+        self.assertIn("lock", why)
+
+    def test_a_main_checkout_of_another_project_is_not_inherited(self):
+        self.approved_main("guard")
+        tree = self.worktree()
+
+        self.assertEqual(fluxor_sync.inherited_approvals(tree, "other-project")[0], {})
+
+    def test_a_revoke_in_the_main_checkout_unwires_the_worktree_on_its_next_pull(self):
+        self.approved_main("guard")
+        tree = self.worktree()
+        self.pull_in(tree)
+        self.assertIn("guard.sh", (tree / ".claude/settings.local.json").read_text())
+
+        self.run_sync("revoke", "guard")
+        code, out = self.pull_in(tree)
+
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("guard.sh", (tree / ".claude/settings.local.json").read_text())
+
+    def test_a_common_dir_that_is_not_a_path_here_inherits_nothing(self):
+        self.approved_main("guard")
+        tree = self.worktree()
+        run = mock.Mock(returncode=0, stdout="/linux/only/.git\n")
+        with mock.patch.object(fluxor_sync.os.path, "isabs", return_value=False), \
+                mock.patch.object(fluxor_sync.subprocess, "run", return_value=run):
+            approvals, why = fluxor_sync.inherited_approvals(tree, PROJECT)
+
+        self.assertEqual(approvals, {})
+        self.assertTrue(why)
+
+    def test_status_names_the_checkout_an_approval_is_inherited_from(self):
+        self.approved_main("guard")
+        tree = self.worktree()
+        self.pull_in(tree)
+
+        code, out = self.pull_in(tree, "status", "--offline")
+
+        self.assertEqual(code, 0, out)
+        self.assertIn("hook guard: approved and wired (inherited from", out)
 
 
 def load_tests(loader, tests, pattern):

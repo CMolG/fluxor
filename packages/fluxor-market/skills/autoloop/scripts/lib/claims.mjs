@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const KEY = /^[A-Za-z][A-Za-z0-9]*-\d+(@review)?$/;
 const DEAD_LOCK_MS = 60_000; // a takeover is a few sync calls: a lock this old has a dead holder
 
 /** The claim, its `time` the later of its own and its slot's last beat. */
@@ -40,7 +40,12 @@ function write(dir, key, claim) {
   renameSync(tmp, join(dir, key, 'claim.json'));
 }
 
-export const isStale = (claim, now, ttlMs) => claim !== null && now - claim.time > ttlMs;
+/** A claim set aside (`until`) holds until then; any other goes stale once its slot stops beating it for `ttlMs`. */
+export const isStale = (claim, now, ttlMs) =>
+  claim !== null && (claim.until ? now > claim.until : now - claim.time > ttlMs);
+
+/** The slot name of a claim set aside: held by no slot, so no supervisor beats it and none resumes it. */
+export const ASIDE = 'aside';
 
 /**
  * Claims the first free card of `keys`, in the order given (the caller's priority order).
@@ -103,6 +108,59 @@ function takeOver(dir, key, now, ttlMs) {
   } finally {
     rmSync(lock, { recursive: true, force: true });
   }
+}
+
+/**
+ * Hands a claim from slot `from` to slot `to` (an orphan's adoption), under the key's takeover
+ * lock and only while `from` still holds it, so a racer that took the card meanwhile keeps it. True once it is `to`'s.
+ */
+export function handOver(dir, key, { from, to, now = Date.now() }) {
+  return move(dir, key, from, (held) => ({ ...held, slot: String(to), time: now }));
+}
+
+/**
+ * Rewrites a claim under the key's takeover lock, only while slot `from` still holds it, in one write: `next(held)` is
+ * the claim it becomes. True once it is written.
+ */
+function move(dir, key, from, next) {
+  if (!KEY.test(key)) throw new Error(`not a card key: ${key}`);
+  const lock = join(dir, `.takeover-${key}`);
+  try {
+    mkdirSync(lock);
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    return false; // a takeover of the same key is under way
+  }
+  try {
+    const held = info(dir, key);
+    if (!held || held.slot !== String(from)) return false;
+    write(dir, key, next(held));
+    return true;
+  } catch (e) {
+    if (e.code === 'ENOENT') return false; // released meanwhile
+    throw e;
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Sets a stalled card aside: its claim moves from `slot` to no slot until `until`, so no slot's pick or ranking takes
+ * it meanwhile and its own slot is free for other work. True once it is aside. The slot and the deadline are one write
+ * under the lock, so a slot that takes the card back can never be left with the deadline.
+ */
+export function setAside(dir, key, { slot, until, now = Date.now() }) {
+  return move(dir, key, slot, (held) => ({ ...held, slot: ASIDE, time: now, until, from: String(slot) }));
+}
+
+/** Takes back, for `slot`, a card its machine set aside that still holds; its key, or null when there is none. */
+export function takeBack(dir, { slot, now = Date.now() }) {
+  const held = list(dir, { now }).filter((c) => c.slot === ASIDE && !c.stale).map((c) => c.key).sort()[0];
+  const mine = (claim) => {
+    const { until, from, ...rest } = claim;
+    return { ...rest, slot: String(slot), time: now };
+  };
+  return held && move(dir, held, ASIDE, mine) ? held : null;
 }
 
 /** Frees a card. Only its own slot frees it unless `any` (a person clearing a dead claim). */

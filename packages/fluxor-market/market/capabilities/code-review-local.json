@@ -1,0 +1,46 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "code-review-local",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Reviews the current diff locally with /code-review, at an effort level the reviewer picks.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli"
+    }
+  ],
+  "roles": [
+    "code-reviewer",
+    "acceptance-qa"
+  ],
+  "toolTier": "comment",
+  "useWhen": "A card is in Review and its diff needs a second reading for correctness bugs.",
+  "avoidWhen": "The review is the cloud ultra review, which only the owner starts.",
+  "approaches": [
+    {
+      "id": "local",
+      "invoke": "/code-review",
+      "inputs": [
+        "the effort level",
+        "the branch or diff"
+      ],
+      "evidence": [
+        "the findings list"
+      ]
+    }
+  ],
+  "readiness": {
+    "check": "/code-review",
+    "expect": "the review prints its findings"
+  },
+  "costClass": "session"
+}

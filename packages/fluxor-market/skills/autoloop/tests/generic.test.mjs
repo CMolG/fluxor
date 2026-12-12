@@ -22,3 +22,10 @@ test('no shipped file carries a tracker key other than the PROJ- placeholder', (
       .map((m) => `${relative(root, file)}: ${m[0]}`));
   assert.deepEqual(found, []);
 });
+
+test('the metrics core and its adapter name no project, tracker key or card id', () => {
+  const files = [...shipped(join(root, 'scripts', 'lib', 'metrics')), join(root, '..', 'backlog', 'scripts', 'officium-metrics.mjs')];
+  const found = files.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/javadaba|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi)]
+    .map((m) => `${relative(root, file)}: ${m[0]}`));
+  assert.deepEqual(found, []);
+});

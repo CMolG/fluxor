@@ -31,7 +31,7 @@
         "properties": {
           "ref": { "description": "`<namespace>/<id>@<version>`, the key a database stores.", "type": "string" },
           "id": { "$ref": "common.schema.json#/$defs/atomId" },
-          "kind": { "enum": ["role", "mod", "step", "flow", "hook", "preset", "skill", "engine"] },
+          "kind": { "enum": ["role", "mod", "step", "flow", "capability", "hook", "preset", "skill", "engine"] },
           "version": { "$ref": "common.schema.json#/$defs/version" },
           "stability": { "$ref": "common.schema.json#/$defs/stability" },
           "hash": {

@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schemas/flow.schema.json",
+  "id": "evaluator-optimizer",
+  "kind": "flow",
+  "version": "1.0.0",
+  "stability": "experimental",
+  "recommendedComplexity": "medium",
+  "cost": "finite",
+  "icon": "MdAccountTree",
+  "iconLibrary": "react-icons/md",
+  "description": "One step writes, another scores it against what passes, and the loop runs again until the verdict is a pass or the count runs out.",
+  "tags": [
+    "pattern",
+    "finite"
+  ],
+  "steps": [
+    {
+      "id": "draft",
+      "prompt": "Write a draft or revise it using the evaluator’s feedback."
+    },
+    {
+      "id": "score",
+      "prompt": "Apply the acceptance criteria. Pass the draft or return specific feedback for the next revision.",
+      "prevStepIds": [
+        "draft"
+      ],
+      "loopBackTo": {
+        "stepId": "draft",
+        "maxIterations": 5
+      }
+    },
+    {
+      "id": "publish",
+      "prompt": "Hand off the draft if it passed the evaluation.",
+      "prevStepIds": [
+        "score"
+      ]
+    }
+  ]
+}

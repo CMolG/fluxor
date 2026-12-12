@@ -22,7 +22,7 @@ export function resolveTarget({ flag, config = {}, sprint, projectTag }) {
 export function spentFrom(prs, after = []) {
   const merged = (prs ?? []).filter((p) => p.mergedAt).sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))[0];
   if (!merged) return { spent: false };
-  return { spent: true, pr: merged.number, mergedAt: merged.mergedAt, after };
+  return { spent: true, pr: merged.number, mergedAt: merged.mergedAt, mergeCommit: merged.mergeCommit?.oid ?? null, after };
 }
 
 /** What the loop does once its target is spent: move on with the template, stop otherwise. */
@@ -50,21 +50,45 @@ export function roundsOf(heads, base) {
 
 export const roundName = (base, round) => (round <= 1 ? base : `${base}-${round}`);
 
-/** {branch, round, opened}: the sprint's live round, opening the next one when the latest is spent. */
+/**
+ * The rounds the forge knows: every pull request's head branch that is a round of `base`, merged or not, so a
+ * round whose branch was deleted is still counted. {rounds: [{round, merged}], unknown}; `unknown` is the
+ * reason when the forge could not be read.
+ */
+export function forgeRounds(ctx, base) {
+  const r = ctx.run('gh', ['pr', 'list', '--state', 'all', '--json', 'number,headRefName,state,mergedAt', '--limit', '200'], { cwd: ctx.root });
+  if (r.status !== 0) return { rounds: [], unknown: r.stderr?.trim() || 'gh failed' };
+  const rounds = JSON.parse(r.stdout || '[]').flatMap((pr) => roundsOf([pr.headRefName ?? ''], base).map((round) => ({ round, merged: Boolean(pr.mergedAt) })));
+  return { rounds };
+}
+
+/**
+ * {branch, round, opened, unknown?}: the sprint's live round. A round number is never reused: the latest is the
+ * highest among the remote's heads and the forge's pull requests, and the next one opens when that round merged
+ * or its branch is gone. With the forge unreadable only the heads count (`unknown` says why); with no heads
+ * either, nothing is opened on a guess.
+ */
 export function currentRound(ctx, base) {
   const heads = ctx.git(['ls-remote', '--heads', ctx.config.remote]);
   if (heads.status !== 0) throw new Error(`cannot reach ${ctx.config.remote}: ${heads.stderr.trim()}`);
-  const rounds = roundsOf(heads.stdout.split('\n').map((line) => line.split('\t')[1]).filter(Boolean), base);
-  if (!rounds.length) return { branch: base, round: 1, opened: true };
-  const latest = rounds.at(-1);
+  const onRemote = roundsOf(heads.stdout.split('\n').map((line) => line.split('\t')[1]).filter(Boolean), base);
+  const forge = forgeRounds(ctx, base);
+  const known = [...onRemote, ...forge.rounds.map((f) => f.round)].sort((a, b) => a - b);
+  if (!known.length) {
+    if (forge.unknown) throw new Error(`cannot read the forge (${forge.unknown}) and ${base} has no round on the remote: pass --target <branch>`);
+    return { branch: base, round: 1, opened: true };
+  }
+  const latest = known.at(-1);
+  const next = (extra) => ({ branch: roundName(base, latest + 1), round: latest + 1, opened: true, ...extra, ...(forge.unknown ? { unknown: forge.unknown } : {}) });
+  if (!onRemote.includes(latest)) return next({});
   const spent = checkSpent(ctx, roundName(base, latest));
   return spent.spent
-    ? { branch: roundName(base, latest + 1), round: latest + 1, opened: true, after: spent.after ?? [] }
-    : { branch: roundName(base, latest), round: latest, opened: false };
+    ? next({ after: spent.after ?? [] })
+    : { branch: roundName(base, latest), round: latest, opened: false, ...(forge.unknown ? { unknown: forge.unknown } : {}) };
 }
 
 export function checkSpent(ctx, branch) {
-  const r = ctx.run('gh', ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '5'], { cwd: ctx.root });
+  const r = ctx.run('gh', ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt,mergeCommit', '--limit', '5'], { cwd: ctx.root });
   if (r.status !== 0) return { spent: false, unknown: r.stderr.trim() || 'gh failed' };
   const verdict = spentFrom(JSON.parse(r.stdout || '[]'));
   if (verdict.spent) {
@@ -74,6 +98,21 @@ export function checkSpent(ctx, branch) {
     verdict.after = log.stdout.split('\n').filter(Boolean);
   }
   return verdict;
+}
+
+const closed = new Set();
+
+/**
+ * Tells the tracker a spent branch merged (`baseline.closeCommand`, Systema's `close`): once per branch and process,
+ * with AUTOLOOP_SPENT_BRANCH and AUTOLOOP_MERGE_COMMIT. A failure is logged to stderr and never blocks the move.
+ */
+export function closeSpent(ctx, branch, verdict) {
+  const command = ctx.config?.baseline?.closeCommand;
+  if (!command || !verdict.mergeCommit || closed.has(branch)) return;
+  closed.add(branch);
+  const env = { ...process.env, AUTOLOOP_SPENT_BRANCH: branch, AUTOLOOP_MERGE_COMMIT: verdict.mergeCommit };
+  const r = ctx.run('sh', ['-c', command], { cwd: ctx.root, env, names: ['AUTOLOOP_SPENT_BRANCH', 'AUTOLOOP_MERGE_COMMIT'] });
+  if (r.status !== 0) console.error(`close ${branch}: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
 }
 
 /** Makes sure the control branch exists on the remote: created from the base branch, never tracking it. */

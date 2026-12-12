@@ -1,0 +1,41 @@
+databaseChangeLog:
+  - changeSet:
+      id: 186-marketplace-legacy-fork-writes
+      author: javadaba
+      context: default
+      comment: The previous API still writes fork provenance during a rolling deploy.
+      changes:
+        - sql:
+            splitStatements: false
+            sql: |
+              create function fluxor_parse_fork_provenance(provenance text) returns jsonb
+              language sql immutable strict as $$
+                select jsonb_build_object('key', parts[1], 'version', parts[2]::integer)
+                from regexp_matches(provenance, '^forked from ([a-z0-9][a-z0-9.-]*) v([0-9]{1,9})$') as matches(parts)
+              $$;
+
+              create function fluxor_fill_legacy_fork_origin() returns trigger
+              language plpgsql as $$
+              begin
+                new.forked_from := fluxor_parse_fork_provenance(new.provenance);
+                return new;
+              end;
+              $$;
+        - sql:
+            sql: |
+              create trigger fluxor_fill_legacy_fork_origin
+                before insert on fluxor_harness_item
+                for each row when (new.owner_account_id is not null and new.forked_from is null
+                  and new.provenance like 'forked from %')
+                execute function fluxor_fill_legacy_fork_origin();
+
+              update fluxor_harness_item
+                 set forked_from = fluxor_parse_fork_provenance(provenance)
+               where owner_account_id is not null and forked_from is null
+                 and provenance like 'forked from %';
+      rollback:
+        - sql:
+            sql: |
+              drop trigger fluxor_fill_legacy_fork_origin on fluxor_harness_item;
+              drop function fluxor_fill_legacy_fork_origin();
+              drop function fluxor_parse_fork_provenance(text);

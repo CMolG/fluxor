@@ -1,0 +1,19 @@
+{
+  "$schema": "../../schemas/mod.schema.json",
+  "id": "systema-architecture",
+  "kind": "mod",
+  "version": "1.0.0",
+  "icon": "MdAccountTree",
+  "iconLibrary": "react-icons/md",
+  "description": "Systema's architecture domain: measured sub-metrics come from tools, modularity from an anchored judge, and cycles are counted modifiers Officium prices.",
+  "tags": [
+    "quality",
+    "architecture",
+    "observability"
+  ],
+  "domains": [
+    "universal"
+  ],
+  "precedence": "correctness",
+  "enforcement": "prompt"
+}

@@ -1,8 +1,9 @@
 // officium-next-run.mjs against a fake API: the run it passes on, the token only in the Authorization header, and
 // nulls for every failure.
+import { mkdtempSync } from '../../../tools/test-fixtures/temp-dir.mjs';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -42,6 +43,13 @@ describe('nextRun', () => {
     assert.equal(last.auth, `Bearer ${TOKEN}`);
   });
 
+  test('the provider of the card cell is passed on, and absent stays absent (JAVA-2227)', async () => {
+    reply = { status: 200, body: { key: 'PROJ-3', model: 'gpt-5-codex', effort: 'low', provider: 'codex' } };
+    assert.equal((await nextRun({ env: env() })).provider, 'codex');
+    reply = { status: 200, body: { key: 'PROJ-4', model: 'claude-opus-5-5', effort: 'high' } };
+    assert.equal('provider' in (await nextRun({ env: env() })), false);
+  });
+
   test('a slot that holds a claim asks for that card, and the live claims of the machine are excluded (JAVA-1786)', async () => {
     reply = { status: 200, body: { key: 'PROJ-7', model: 'claude-haiku-5-5', effort: 'medium' } };
     await nextRun({ env: { ...env(), AUTOLOOP_CARD: 'PROJ-7' } });
@@ -54,8 +62,8 @@ describe('nextRun', () => {
 
   test("the slot's machine is sent, so its stale sessions end and its own unit comes first (JAVA-2004)", async () => {
     reply = { status: 200, body: { key: 'PROJ-4', model: 'claude-sonnet-5-5', effort: 'medium' } };
-    await nextRun({ env: { ...env(), AUTOLOOP_MACHINE: 'MacBook-Pro.local-loop-1' } });
-    assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run?machine=MacBook-Pro.local-loop-1`);
+    await nextRun({ env: { ...env(), AUTOLOOP_MACHINE: 'dev-laptop.local-loop-1' } });
+    assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run?machine=dev-laptop.local-loop-1`);
     await nextRun({ env: { ...env(), AUTOLOOP_MACHINE: ' ' } });
     assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run`);
   });
@@ -65,6 +73,14 @@ describe('nextRun', () => {
     await nextRun({ env: { ...env(), AUTOLOOP_PHASES: 'review' } });
     assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run?phases=review`);
     await nextRun({ env: { ...env(), AUTOLOOP_PHASES: ' ' } });
+    assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run`);
+  });
+
+  test('the environments that are down are forwarded as envDown, and none sends nothing', async () => {
+    reply = { status: 200, body: { key: 'PROJ-9', model: 'claude-sonnet-5-5', effort: 'high' } };
+    await nextRun({ env: { ...env(), AUTOLOOP_ENV_DOWN: 'api-e2e, dev-api,' } });
+    assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run?envDown=api-e2e%2Cdev-api`);
+    await nextRun({ env: { ...env(), AUTOLOOP_ENV_DOWN: ' ' } });
     assert.equal(seen.at(-1).url, `/officium/v1/projects/${PROJECT}/autoloop/next-run`);
   });
 

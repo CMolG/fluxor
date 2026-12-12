@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { mkdtempSync } from '../../../tools/test-fixtures/temp-dir.mjs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { projectRead } from '../scripts/context-result.mjs';
+import { openStore } from '../scripts/lib/context-tools-store.mjs';
+import { childSettings } from '../scripts/lib/launchers/claude-code-child.mjs';
+
+test('only an opted-in Claude worker projects default reads and can reopen the exact response', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'autoloop-native-result-'));
+  const cwd = join(dir, 'checkout');
+  mkdirSync(cwd);
+  const env = { AUTOLOOP_CLIENT: 'claude', AUTOLOOP_CONTEXT_DIR: join(dir, 'receipts'), AUTOLOOP_CHECKOUT: cwd };
+  const source = JSON.stringify({ operations: [{ key: 'cards.get', summary: 'detail '.repeat(90) }] });
+  const event = { cwd, tool_name: 'mcp__officium__discover', tool_input: {}, tool_response: source };
+  const result = projectRead(event, env);
+  const body = JSON.parse(result.hookSpecificOutput.updatedMCPToolOutput[0].text);
+  const ref = body.original.match(/sha256:[a-f0-9]+/)[0];
+  assert.equal(openStore({ root: env.AUTOLOOP_CONTEXT_DIR, checkout: cwd }).read(ref, { stream: 'raw', full: true }).text, source);
+  assert.match(JSON.stringify(body), /cards/);
+  assert.equal(projectRead({ ...event, tool_input: { filter: 'cards.get' } }, env), null);
+  assert.equal(projectRead({ ...event, tool_response: { isError: true, content: [] } }, env), null);
+  assert.equal(projectRead({ ...event, tool_response: [{ type: 'image' }] }, env), null);
+  assert.equal(projectRead({ ...event, tool_name: 'mcp__officium__query', tool_input: { operation: 'cards.comment' } }, env), null);
+  assert.equal(projectRead({ ...event, tool_name: 'mcp__officium__query', tool_input: { operation: 'cards.get', params: { view: 'full' } } }, env), null);
+  assert.equal(projectRead({ ...event, cwd: dir }, env), null);
+  assert.equal(childSettings({}, []).hooks, undefined);
+  assert.equal(childSettings(env, []).hooks.PostToolUse.length, 1);
+});

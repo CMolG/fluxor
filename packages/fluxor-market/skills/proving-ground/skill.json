@@ -1,0 +1,29 @@
+{
+  "$schema": "../../schemas/skill.schema.json",
+  "id": "proving-ground",
+  "kind": "skill",
+  "version": "0.4.3",
+  "packaging": "traditional",
+  "description": "A local copy of Officium, the harness and the autoloop that works golden cards and measures each result, so a change to how the loop works ships because a rule written beforehand says it is better. Holds the statistics, the ledger, the spend caps, the isolated stack and the clean clone; it never reaches production.",
+  "tags": ["benchmark", "proving-ground", "autoloop", "measurement"],
+  "domains": ["universal"],
+  "requires": {
+    "capabilities": ["fs.read", "fs.write", "git", "shell", "network"],
+    "runtimes": ["node>=18"]
+  },
+  "config": {
+    "file": "proving-ground.json",
+    "schema": "config.schema.json",
+    "example": "config.example.json"
+  },
+  "tools": [
+    {
+      "name": "proving-ground",
+      "command": ["node", "scripts/cli.mjs"],
+      "description": "Checks the caps for a trial, brings the isolated stack up and down, and prepares a trial's clean clone and harness overrides."
+    }
+  ],
+  "install": {
+    "exclude": ["tests/**"]
+  }
+}

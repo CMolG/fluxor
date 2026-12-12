@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schemas/flow.schema.json",
+  "id": "human-in-the-loop",
+  "kind": "flow",
+  "version": "1.0.0",
+  "stability": "experimental",
+  "recommendedComplexity": "medium",
+  "cost": "finite",
+  "icon": "MdAccountTree",
+  "iconLibrary": "react-icons/md",
+  "description": "The flow waits for a person before a step that matters. Approve goes on, request changes goes back with their note.",
+  "tags": [
+    "pattern",
+    "finite"
+  ],
+  "steps": [
+    {
+      "id": "plan",
+      "prompt": "Write the plan or revise it using the reviewer’s notes."
+    },
+    {
+      "id": "approve",
+      "prompt": "Ask a person to approve the plan or return revision notes. Wait for their answer.",
+      "prevStepIds": [
+        "plan"
+      ],
+      "loopBackTo": {
+        "stepId": "plan",
+        "maxIterations": 3
+      }
+    },
+    {
+      "id": "apply",
+      "prompt": "Apply only the plan the person approved.",
+      "prevStepIds": [
+        "approve"
+      ]
+    }
+  ]
+}

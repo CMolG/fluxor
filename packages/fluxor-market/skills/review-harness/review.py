@@ -42,6 +42,10 @@ LAYOUT_DIRS = {
 }
 
 
+# A pulled harness's AGENTS.md also explains where its rules come from (the import and the pull).
+PULLED_POINTER_EXTRA = 4
+
+
 def default_config(hrel):
     return {
         "providers": None,  # None = autodetect
@@ -273,6 +277,18 @@ class Review:
         self.config_path = harness / "config" / "review-harness.json"
         self.wired = {}  # hook file name -> set of events, across providers
         self._files = None
+        self.pulled = self.is_pulled()
+
+    def is_pulled(self):
+        """A harness pulled from Fluxor (`fluxor.json` says `"storage": "local"`) is excluded from
+        git on purpose: only fluxor.json and the SessionStart pull are committed, and the hooks are
+        wired per machine in `.claude/settings.local.json`. It is checked as that, not as a broken
+        committed one."""
+        try:
+            data = json.loads(read(self.harness / "fluxor.json"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(data, dict) and data.get("storage") == "local"
 
     # -- config -------------------------------------------------------------------------------
 
@@ -452,6 +468,28 @@ class Review:
                 self.r.ok(f"hook {name} ({', '.join(sorted(self.wired[name]))})")
         return seen
 
+    def check_pulled_wiring(self, events, events_all, hook_scripts):
+        """settings.json carries only the pull; each hook is wired in settings.local.json."""
+        r = self.r
+        pull = [c for cmds in events.get("SessionStart", []) for c in [cmds] if "fluxor-sync" in c]
+        if pull:
+            r.ok(".claude/settings.json carries the SessionStart pull (fluxor-sync)")
+        else:
+            r.fail(".claude/settings.json has no SessionStart fluxor-sync pull: a fresh clone "
+                   "never pulls the harness")
+        local = self.root / ".claude" / "settings.local.json"
+        local_events = self.parse_hook_config(local, "claude") if local.is_file() else None
+        if local_events is None:
+            r.issue(False, ".claude/settings.local.json is missing or not JSON: no hook is wired on "
+                           "this machine (`fluxor-sync approve` wires them)")
+            return
+        seen = self.check_hook_commands(".claude/settings.local.json", local_events, "claude")
+        if not seen and hook_scripts:
+            r.warn(f".claude/settings.local.json wires no hook from {self.hrel}/hooks "
+                   f"(`fluxor-sync approve` wires them)")
+        for e, cmds in local_events.items():
+            events_all.setdefault(e, []).extend(cmds)
+
     def check_bridge(self):
         r = self.r
         r.section("1. Bridge (runtime -> harness)")
@@ -483,11 +521,14 @@ class Review:
                     r.fail(".claude/settings.json is not valid JSON: Claude Code ignores all of it")
                 else:
                     r.ok(".claude/settings.json exists")
-                    seen = self.check_hook_commands(".claude/settings.json", events, "claude")
-                    if not seen and hook_scripts:
-                        r.fail(f".claude/settings.json wires no hook from {self.hrel}/hooks")
-                    for e, cmds in events.items():
-                        events_all.setdefault(e, []).extend(cmds)
+                    if self.pulled:
+                        self.check_pulled_wiring(events, events_all, hook_scripts)
+                    else:
+                        seen = self.check_hook_commands(".claude/settings.json", events, "claude")
+                        if not seen and hook_scripts:
+                            r.fail(f".claude/settings.json wires no hook from {self.hrel}/hooks")
+                        for e, cmds in events.items():
+                            events_all.setdefault(e, []).extend(cmds)
 
         if "codex" in providers:
             cx = self.cfg["codex"]
@@ -536,10 +577,17 @@ class Review:
         if not self.in_git:
             r.warn("not a git repository: cannot tell whether the bridge travels to a fresh clone")
             return
-        paths = ["AGENTS.md", f"{self.hrel}/INDEX.md"]
         providers = getattr(self, "active_providers", [])
-        if "claude" in providers:
-            paths += ["CLAUDE.md", ".claude/settings.json", ".claude/skills"]
+        if self.pulled:
+            # The pulled files are excluded on purpose (.git/info/exclude); what travels is the
+            # pointer, the pull and fluxor.json.
+            paths = ["AGENTS.md", f"{self.hrel}/fluxor.json"]
+            if "claude" in providers:
+                paths += ["CLAUDE.md", ".claude/settings.json"]
+        else:
+            paths = ["AGENTS.md", f"{self.hrel}/INDEX.md"]
+            if "claude" in providers:
+                paths += ["CLAUDE.md", ".claude/settings.json", ".claude/skills"]
         if "codex" in providers:
             paths += [self.cfg["codex"]["skillsDir"], self.cfg["codex"]["hooksFile"]]
         for p in paths:
@@ -605,11 +653,27 @@ class Review:
         if not rules:
             r.warn(f"{self.hrel}/rules/ has no rules: the index loads nothing always-on")
         index_text = read(index)
+        # A pulled hook item ships a fallback rule, imported by <harness>/agents.md while the hook
+        # is unwired on the machine.
+        agents_md = self.harness / "agents.md"
+        agents_imports = [resolve_import(agents_md, t) for t in imports_of(agents_md)]             if self.pulled and agents_md.is_file() else []
+        agents_text = read(agents_md) if agents_imports or (self.pulled and agents_md.is_file())             else ""
+        local_settings = read(self.root / ".claude" / "settings.local.json") if self.pulled else ""
         for rule in rules:
             load = rule_load(rule)
             named = f"rules/{rule.name}" in index_text
             if any(same(path, rule) for _, path in idx_imports):
                 r.ok(f"rule loaded: {rule.name}")
+            elif any(same(path, rule) for path in agents_imports):
+                r.ok(f"fallback rule imported by {self.hrel}/agents.md: {rule.name}")
+            elif self.pulled and f"rules/{rule.name}" in agents_text:
+                r.ok(f"rule named in {self.hrel}/agents.md: {rule.name}")
+            elif self.pulled and (f"{rule.stem}.sh" in self.wired
+                                  or f"/hooks/{rule.stem}.sh" in local_settings):
+                # fluxor-sync drops a hook's fallback from agents.md once the hook is wired here
+                # (an event hook, or the status line, which is a setting and not an event).
+                r.ok(f"fallback of hook {rule.stem}, wired on this machine: read only while it is "
+                     f"unwired")
             elif load == "scoped":
                 copy = self.root / ".claude" / "rules" / rule.name
                 if "claude" in providers and not copy.is_file():
@@ -667,7 +731,7 @@ class Review:
 
     def check_pointers(self):
         r = self.r
-        limit = int(self.cfg["pointerMaxLines"])
+        limit = int(self.cfg["pointerMaxLines"]) + (PULLED_POINTER_EXTRA if self.pulled else 0)
         r.section(f"4. AGENTS.md / CLAUDE.md are pointers (at most {limit} non-blank lines)")
         providers = getattr(self, "active_providers", [])
         pointers = [p for p in self.files()
@@ -776,6 +840,13 @@ class Review:
 
         def bench_for(name, tests=True):
             stem = name.rsplit(".", 1)[0]
+            # A pulled own item keeps its dotted key (`acme.lint.sh`) and runs the project's own
+            # script, whose cases keep the bare name (`lint.cases.tsv`).
+            bare = stem.split(".", 1)[1] if self.pulled and "." in stem else None
+            return bench_named(stem, name, tests) or (
+                bench_named(bare, f"{bare}.sh", tests) if bare else None)
+
+        def bench_named(stem, name, tests):
             for pat in hc["casePatterns"]:
                 found = sorted(hooks_dir.glob(pat.format(stem=stem, name=name)))
                 if found:
@@ -800,6 +871,10 @@ class Review:
                 r.ok(f"{name}: bench {bench}")
             elif name in hc["exempt"]:
                 r.ok(f"{name}: no bench (exempt in review-harness.json)")
+            elif self.pulled and (hooks_dir / f"{name.rsplit('.', 1)[0]}.json").is_file():
+                # fluxor-sync writes a manifest beside every hook item; its bench lives where the
+                # item is authored (the market, or its owner's repository), not in a pulled copy.
+                r.ok(f"{name}: a hook item pulled from Fluxor, tested at its source")
             else:
                 required = require == "all" or (require == "blocking" and blocking)
                 kind = "blocking hook" if blocking else "non-blocking hook: test it by hand"
@@ -840,7 +915,10 @@ class Review:
                 r.fail(f"skills/{name}/SKILL.md has no YAML frontmatter (--- name/description ---)")
                 continue
             problems = False
-            if fm.get("name") != name:
+            # A pulled own item keeps its dotted key as the folder (`javadaba.qos-controls`) and
+            # declares the bare name, so a pulled harness accepts that shape (ADR 0038).
+            if fm.get("name") != name and not (
+                    self.pulled and name.endswith("." + str(fm.get("name")))):
                 r.fail(f"skills/{name}/SKILL.md declares name `{fm.get('name')}`: it must match "
                        f"its folder")
                 problems = True
@@ -908,6 +986,10 @@ class Review:
             return
         r = self.r
         r.section("9b. Installed copies match their source")
+        if self.pulled:
+            r.info("pulled harness: its lock is fluxor-sync's, so the market installer's check does "
+                   "not apply")
+            return
         if not isinstance(cmd, list) or not all(isinstance(c, str) and c for c in cmd):
             r.fail("installCheck must be a non-empty list of strings (an argv, no shell)")
             return

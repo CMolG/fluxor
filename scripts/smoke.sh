@@ -10,10 +10,10 @@
 # Needs docker (compose v2), python3, git and curl.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-fluxor-local-dev}"
-export FLUXOR_API_PORT="${FLUXOR_API_PORT:-18191}"
-export FLUXOR_DB_PORT="${FLUXOR_DB_PORT:-15434}"
+export FLUXOR_API_PORT="${FLUXOR_API_PORT:-28191}"
+export FLUXOR_DB_PORT="${FLUXOR_DB_PORT:-25434}"
 export FLUXOR_LOCAL_TOKEN=""
 API="http://127.0.0.1:${FLUXOR_API_PORT}/api"
 BODY="$(mktemp)"
@@ -23,8 +23,10 @@ COMPOSE=(docker compose -f "$ROOT/docker-compose.yml")
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'SMOKE FAILED: %s\n' "$*" >&2; exit 1; }
 
+STARTED=0
 cleanup() {
-  if [ "${KEEP:-0}" != "1" ]; then
+  # Only a stack this run started is ever removed: down -v deletes the database volume.
+  if [ "$STARTED" = "1" ] && [ "${KEEP:-0}" != "1" ]; then
     "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   fi
 }
@@ -43,7 +45,7 @@ wait_ready() {
 mcp() {
   local token="$1" body="$2" auth=()
   [ -n "$token" ] && auth=(-H "Authorization: Bearer $token")
-  curl -s -X POST "$API/fluxor/mcp" -H 'Content-Type: application/json' "${auth[@]}" -d "$body"
+  curl -s -X POST "$API/fluxor/mcp" -H 'Content-Type: application/json' ${auth[@]+"${auth[@]}"} -d "$body"
 }
 
 # query <operation> <params-json>: runs one Fluxor operation over MCP and prints its JSON result.
@@ -65,7 +67,12 @@ print(json.dumps(content))'
 jget() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
 
 say "1. start the database and the API"
-"${COMPOSE[@]}" up -d --build
+if [ -n "$("${COMPOSE[@]}" ps -q 2>/dev/null)" ]; then
+  fail "a stack named $COMPOSE_PROJECT_NAME is already running and this smoke did not start it; set COMPOSE_PROJECT_NAME to a new name (and leave your own stack alone)"
+fi
+STARTED=1
+# FLUXOR_NO_BUILD=1 runs the images compose pulls (the released ones) instead of building them.
+if [ -n "${FLUXOR_NO_BUILD:-}" ]; then "${COMPOSE[@]}" up -d; else "${COMPOSE[@]}" up -d --build; fi
 wait_ready
 
 say "2. MCP: initialize, tools/list"
@@ -107,6 +114,111 @@ echo "-- .harness after the pull:"
 test -f "$DEMO/.harness/skills/atoms/SKILL.md" || fail "the atoms skill did not land in .harness/skills/atoms"
 test -f "$DEMO/.harness/skills/review-harness/SKILL.md" || fail "the review-harness skill did not land"
 "${SYNC[@]}" status
+
+say "5b. the officium preset wires a repository to Officium Local, never to the Cloud"
+OFFICIUM_LOCAL_API="${OFFICIUM_LOCAL_API:-http://127.0.0.1:8190}"
+if ! curl -sf -m 5 "$OFFICIUM_LOCAL_API/officium/v1/projects" >/dev/null 2>&1; then
+  echo "SKIP 5b: Officium Local does not answer at $OFFICIUM_LOCAL_API (start it with its own scripts/smoke.sh KEEP=1 or docker compose up, then run this again). Nothing was stopped or deleted."
+else
+  KEY_PREFIX="S$(python3 -c 'import random,string;print("".join(random.choices(string.ascii_uppercase,k=2)))')"   # a reused Local keeps earlier boards
+  BOARD=$(curl -sf -X POST "$OFFICIUM_LOCAL_API/officium/v1/projects" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"smoke-board\",\"keyPrefix\":\"$KEY_PREFIX\"}" | jget 'd["id"]')
+  echo "board project: $BOARD"
+  curl -sf -X POST "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/cards" -H 'Content-Type: application/json' \
+    -d '{"title":"Smoke card"}' >/dev/null || fail "could not create a card on the Local board"
+  WIRED=$(query harness.project.create '{"name":"demo-officium"}' | jget 'd["id"]')
+  query harness.preset.apply "{\"projectId\":\"$WIRED\",\"key\":\"officium\",\"expectedRevision\":0,\"officiumProjectId\":\"$BOARD\"}" >/dev/null \
+    || fail "harness.preset.apply officium failed"
+  WIRED_REPO="$(mktemp -d)/wired-repo"
+  mkdir -p "$WIRED_REPO/.harness/bin"; git -C "$WIRED_REPO" init -q
+  cp "$DEMO/.harness/bin/fluxor-sync.py" "$WIRED_REPO/.harness/bin/"
+  WIRED_SYNC=(env HOME="$SYNC_HOME" python3 "$WIRED_REPO/.harness/bin/fluxor-sync.py" --root "$WIRED_REPO")
+  "${WIRED_SYNC[@]}" init --server "$API" --enroll local --project "$WIRED" --storage local
+  # Skills and hooks keep the Cloud URL as their documented fallback when no apiUrl is set; what must never name it is the wiring: config and the client's settings. The asserts below prove the wired config wins.
+  if grep -rIl "javadaba.com" "$WIRED_REPO/.harness/config" "$WIRED_REPO/.claude" 2>/dev/null | head -5 | grep .; then
+    fail "the Local officium preset still names javadaba.com (files above)"
+  fi
+  CONFIG="$WIRED_REPO/.harness/config/backlog.json"
+  [ "$(jget 'd["project"]["id"]' < "$CONFIG")" = "$BOARD" ] || fail "backlog.json project.id is not the board id $BOARD"
+  [ "$(jget 'd["apiUrl"]' < "$CONFIG")" = "http://127.0.0.1:8190" ] || fail "backlog.json apiUrl is not Officium Local's"
+  HOOK="$WIRED_REPO/.harness/hooks/backlog-session-start.sh"
+  [ -f "$HOOK" ] && { env -u OFFICIUM_API_URL -u OFFICIUM_TOKEN HARNESS_DIR="$WIRED_REPO/.harness" bash "$HOOK" | grep -q "$BOARD" \
+    || fail "the session-start hook did not print the board id"; }
+  curl -sf "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/cards" | grep -q "Smoke card" || fail "the seeded card is not on the Local board"
+  echo "officium preset wired to Local: project.id=$BOARD, no javadaba.com anywhere"
+
+  say "5c. autoloop on Local: two stub slots build, review and integrate two cards (no model)"
+  if ! command -v node >/dev/null 2>&1; then
+    echo "SKIP 5c: node is not installed (the autoloop skill is Node)."
+  else
+    LOOP="$WIRED_REPO/.harness/skills/autoloop/scripts/autoloop.mjs"
+    [ -f "$LOOP" ] || fail "the officium preset did not install the autoloop skill"
+    LOOP_TMP="$(mktemp -d)"
+    HEARTBEAT_SETUP="$WIRED_REPO/.harness/skills/backlog/scripts/officium-heartbeat-setup.mjs"
+    LOOP_ENV=(env STUB_AGENT_DIR="$LOOP_TMP/agents" CLAUDE_CONFIG_DIR="$LOOP_TMP/claude" \
+      OFFICIUM_HEARTBEAT_TOKEN_FILE="$LOOP_TMP/heartbeat-token" \
+      STUB_AGENT_WORKER="node $ROOT/scripts/stub-worker.mjs")
+    stop_loop() { (cd "$WIRED_REPO" && "${LOOP_ENV[@]}" node "$LOOP" stop >/dev/null 2>&1) || true; }
+    trap 'stop_loop; cleanup' EXIT
+    for title in "Loop card one" "Loop card two"; do
+      curl -sf -X POST "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/cards" -H 'Content-Type: application/json' \
+        -d "{\"title\":\"$title\",\"status\":\"todo\",\"executor\":\"ai\",\"category\":\"documentation\"}" >/dev/null \
+        || fail "could not create '$title' on the Local board"
+    done
+    # A remote to integrate into, and the config a person would have: the stub as `claude`, short polls.
+    git init -q --bare "$LOOP_TMP/remote.git"
+    python3 - "$CONFIG" "$WIRED_REPO/.harness/config/autoloop.json" "$ROOT/scripts/stub-agent.mjs" "$LOOP_TMP" "$KEY_PREFIX" "$WIRED_REPO" <<'PY'
+import json, sys
+backlog, loop, stub, tmp, prefix, repo = sys.argv[1:]
+b = json.load(open(backlog))
+b["keyPrefix"] = prefix
+json.dump(b, open(backlog, "w"), indent=2)
+c = json.load(open(loop))
+# .harness is untracked: a real slot pulls it with fluxor-sync, the smoke copies it
+c.update({"worktreeRoot": tmp + "/wt", "setup": "mkdir -p .harness && cp -R " + repo + "/.harness/. .harness/", "pollSeconds": 2,
+          "doneGraceSeconds": 3, "claude": {"command": stub, "args": [], "background": True}})
+c["remoteSwitch"]["pollSeconds"] = 3
+json.dump(c, open(loop, "w"), indent=2)
+PY
+    chmod +x "$ROOT/scripts/stub-agent.mjs" "$ROOT/scripts/stub-worker.mjs"
+    (cd "$WIRED_REPO" && git remote add origin "$LOOP_TMP/remote.git" && git checkout -q -b main \
+      && git add -A && git -c user.name=smoke -c user.email=smoke@example.invalid commit -qm "smoke: wired repo" \
+      && git push -q origin main && git checkout -q -b feat/smoke-loop && git push -q origin feat/smoke-loop)
+    (cd "$WIRED_REPO" && "${LOOP_ENV[@]}" node "$HEARTBEAT_SETUP") || fail "heartbeat setup failed"
+    (cd "$WIRED_REPO" && "${LOOP_ENV[@]}" node "$LOOP" start 2 --target feat/smoke-loop) || fail "autoloop start failed"
+    LOOP_OK=0
+    for _ in $(seq 1 60); do
+      DEPLOYED=$(curl -sf "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/cards" \
+        | python3 -c 'import json,sys; print(sum(1 for c in json.load(sys.stdin)["items"] if c["title"].startswith("Loop card") and c["status"]=="deploy"))')
+      [ "$DEPLOYED" = "2" ] && { LOOP_OK=1; break; }
+      sleep 2
+    done
+    if [ "$LOOP_OK" != "1" ]; then
+      tail -30 "$WIRED_REPO/.git/autoloop/supervisor.log" >&2 || true
+      tail -n 20 "$WIRED_REPO"/.git/autoloop/setup-*.log "$LOOP_TMP"/agents/*.log >&2 || true
+      fail "the stub loop did not take both cards to Deploy"
+    fi
+    git -C "$WIRED_REPO" fetch -q origin feat/smoke-loop
+    [ "$(git -C "$WIRED_REPO" log --format=%s origin/feat/smoke-loop | grep -c '^feat: Loop card')" = "2" ] \
+      || fail "the control branch does not carry both cards' commits"
+    # A slot never reviews what it built, so two machines took part and each card was reviewed by the other one.
+    LOGS=("$LOOP_TMP"/agents/*.log)
+    [ "$(cat "${LOGS[@]}" | grep -o '^\[stub-worker [^]]*\]' | sort -u | wc -l)" -ge 2 ] || fail "the two cards were handled by one slot only"
+    [ "$(cat "${LOGS[@]}" | grep -c 'reviewing .*, built by ')" = "2" ] || fail "each card was not reviewed by a slot other than its author"
+    curl -sf "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/autoloop" | grep -q '"state":"running"' \
+      || fail "the board does not show the loop running"
+    echo "the board's Stop Autoloop button, as its REST call"
+    curl -sf -X POST "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/autoloop/stop" >/dev/null || fail "stop was refused"
+    LOOP_STOPPED=0
+    for _ in $(seq 1 20); do
+      curl -sf "$OFFICIUM_LOCAL_API/officium/v1/projects/$BOARD/autoloop" | grep -q '"state":"idle"' && { LOOP_STOPPED=1; break; }
+      sleep 2
+    done
+    [ "$LOOP_STOPPED" = "1" ] || fail "the board's stop did not reach the loop"
+    stop_loop
+    echo "stub loop: two slots, two different authors, both cards in Deploy, stopped from the board"
+  fi
+fi
 
 say "6. harness.bootstrap: the commands an agent would run"
 query harness.bootstrap "{\"projectId\":\"$PROJECT\"}" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("expires:", d["expiresAt"]); [print("  $", c[:150], "...") for c in d["commands"]]'

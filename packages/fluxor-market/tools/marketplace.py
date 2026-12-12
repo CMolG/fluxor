@@ -39,6 +39,7 @@ import compatibility  # noqa: E402
 import english  # noqa: E402
 import fluxor_sync  # noqa: E402
 import forms  # noqa: E402
+import capabilities  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS = ROOT / "schemas"
@@ -51,7 +52,7 @@ LOCK = ROOT / "marketplace.lock.json"
 INVENTORY = MARKET / "inventory.json"
 CONFIG = ROOT / "marketplace.json"
 
-MARKET_KINDS = {"role": "roles", "mod": "mods", "step": "steps", "flow": "flows"}
+MARKET_KINDS = {"role": "roles", "mod": "mods", "step": "steps", "flow": "flows", "capability": "capabilities"}
 # A hook (card://JAVA-673) lives in `market/hooks/`, but it is not a MARKET_KINDS atom: Fluxor's
 # inventory has no hooks, and its files are scripts next to a fallback, not one prompt.
 HOOKS = MARKET / "hooks"
@@ -159,6 +160,8 @@ class SchemaStore:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             if "minimum" in schema and value < schema["minimum"]:
                 errors.append(f"{path}: below the minimum {schema['minimum']}")
+            if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+                errors.append(f"{path}: must be greater than {schema['exclusiveMinimum']}")
         if isinstance(value, list):
             if "minItems" in schema and len(value) < schema["minItems"]:
                 errors.append(f"{path}: needs at least {schema['minItems']} item(s)")
@@ -197,7 +200,7 @@ class SchemaStore:
 # (anyOf, format, maxItems...) would be enforced by a full validator and silently skipped here.
 SCHEMA_KEYWORDS = {"type", "enum", "const", "pattern", "required", "properties", "patternProperties",
                    "additionalProperties", "items", "minItems", "maxItems", "minProperties", "uniqueItems", "minLength", "maxLength",
-                   "minimum", "$ref", "allOf", "$defs"}
+                   "minimum", "exclusiveMinimum", "$ref", "allOf", "$defs"}
 SCHEMA_ANNOTATIONS = {"$schema", "$id", "$comment", "title", "description", "default", "examples",
                       "deprecated", "readOnly", "writeOnly"}
 JSON_TYPES = {"object", "array", "string", "boolean", "integer", "number", "null"}
@@ -476,7 +479,7 @@ def front_matter(text: str) -> dict[str, str]:
 def fluxor_inventory(atoms: list[Atom]) -> dict:
     inventory = {"flows": [], "roles": [], "mods": [], "steps": []}
     for atom in sorted(atoms, key=lambda a: a.id):
-        if atom.kind not in MARKET_KINDS:
+        if atom.kind not in FLUXOR_KEYS:  # a capability is a catalog directive, not an inventory card
             continue
         card = {"name": atom.id}
         for key in FLUXOR_KEYS[atom.kind]:
@@ -868,9 +871,11 @@ def validate(check_language: bool = True) -> tuple[list[str], list[str]]:
         where = atom.rel(atom.manifest_path)
         folder = atom.manifest_path.parent
         for ref in m.get("requires", {}).get("atoms", []):
-            must_exist(where, ref, ("role", "mod", "step", "flow", "skill", "engine"))
+            must_exist(where, ref, ("role", "mod", "step", "flow", "capability", "skill", "engine"))
         errors += config_findings(atom)
         errors += board_role_findings(atom)
+        if atom.kind == "capability":
+            errors += capabilities.findings(atom, {a.id for a in atoms if a.kind == "role"}, TOOL_TIERS)
 
         if atom.kind in MARKET_KINDS or atom.kind == "hook":
             md = atom.content_path
@@ -947,7 +952,7 @@ def validate(check_language: bool = True) -> tuple[list[str], list[str]]:
                         errors.append(f"{where}: tool {tool['name']!r} runs {script!r}, which does not exist")
             for kind, ids in m.get("provides", {}).items():
                 for ref in ids:
-                    must_exist(where, ref, (kind.rstrip("s"),))
+                    must_exist(where, ref, tuple(k for k, folder in MARKET_KINDS.items() if folder == kind) or (kind.rstrip("s"),))
             if m.get("packaging") == "bundle" and not m.get("provides"):
                 errors.append(f"{where}: packaging 'bundle' needs a provides block")
             errors += form_findings(atom, store)
@@ -1271,7 +1276,7 @@ def main(argv=None) -> int:
     p.add_argument("--no-language", action="store_true", help="skip the American English check")
     p.set_defaults(func=cmd_validate)
     p = sub.add_parser("list", help="list the catalog")
-    p.add_argument("kind", nargs="?", choices=["role", "mod", "step", "flow", "hook", "preset", "skill", "engine"])
+    p.add_argument("kind", nargs="?", choices=["role", "mod", "step", "flow", "capability", "hook", "preset", "skill", "engine"])
     p.set_defaults(func=cmd_list)
     p = sub.add_parser("inventory", help="write market/inventory.json (the Fluxor projection)")
     p.add_argument("--check", action="store_true", help="only check that it is up to date")

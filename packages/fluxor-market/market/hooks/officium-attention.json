@@ -2,7 +2,7 @@
   "$schema": "../../schemas/hook.schema.json",
   "id": "officium-attention",
   "kind": "hook",
-  "version": "1.0.1",
+  "version": "1.1.1",
   "description": "Marks the agent window as waiting on its person on Officium's board when it stops at a permission prompt or an MCP question.",
   "tags": [
     "officium",

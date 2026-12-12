@@ -46,6 +46,9 @@ fi
 [[ $machine =~ $SAFE ]] || machine=""
 
 if [ "$provider" = officium ]; then
+  if [ "$(field officiumAccess "$json")" = isolated-agent ]; then
+    printf '%s\n' 'Use one fresh low-cost agent per Officium call, including discovery and writes. In Codex, send a JSON request on stdin to node .harness/skills/autoloop/scripts/officium-agent.mjs for supported reads. For other calls use a fresh Luna (fork_turns=none) or Claude Haiku with the same connector and permissions. Give it OFFICIUM_SINGLE_CALL, the exact operation, arguments and requested fields. A child assigned OFFICIUM_SINGLE_CALL executes only that call once and returns compact facts, evidence references or its error. Reuse an existing receipt when it answers the question.'
+  fi
   id="${project:-<discover it: cards are under a project>}"
   m="${machine:-<this machine>}"
   printf '%s\n' \

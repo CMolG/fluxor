@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "systema.config.schema.json",
+  "title": "systema: .harness/config/systema.json",
+  "description": "Every key is optional. `$`-prefixed keys are comments.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^\\$": {
+      "description": "A comment (for example `$comment`) or `$schema`; ignored."
+    }
+  },
+  "properties": {
+    "baseRef": {
+      "description": "The ref a control branch forks from; its merge-base with the branch is the baseline commit. Default: origin/main.",
+      "type": "string",
+      "minLength": 1
+    },
+    "composeFiles": {
+      "description": "Docker compose files, relative to the repository root, whose services the system map draws as databases, queues, servers and services.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "coverage": {
+      "description": "Snapshot-only coverage run (ADR 0045: observed, never a target).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "budgetMinutes": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Minutes the collector may run; modules not started are not measured. Default 30."
+        },
+        "e2eBudgetMinutes": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Minutes the end-to-end coverage run may take. Read by the e2e collectors of JAVA-2727 (API) and JAVA-2728 (apps); nothing in this skill enforces it yet. A run that exceeds it leaves the e2e figure absent, never 0."
+        },
+        "tiers": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "fast",
+              "integration"
+            ]
+          }
+        }
+      }
+    },
+    "gate": {
+      "description": "Advisory quality gate thresholds.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coverageDropPoints": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Points a changed module may fall below the baseline. Default 0.5."
+        },
+        "noNewRatchetDebt": {
+          "type": "boolean"
+        },
+        "noRedSuite": {
+          "type": "boolean"
+        },
+        "mutationScore": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Score (0 to 100) a changed, measured module must reach. Default 70."
+        },
+        "noNewDuplicatedBlock": {
+          "type": "boolean",
+          "description": "Fail the sweep on a duplicated block the baseline did not have. Default true."
+        },
+        "noNewComplexFunction": {
+          "type": "boolean",
+          "description": "Fail the sweep on a function over the complexity threshold the baseline did not have. Default true."
+        }
+      }
+    },
+    "mutation": {
+      "description": "Sweep-only mutation run (ADR 0045: observed, never a target).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "budgetMinutes": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Minutes the collector may run; modules not started are not measured. Default 30."
+        }
+      }
+    },
+    "duplication": {
+      "description": "jscpd run of snapshots (never the gate of a card, ADR 0045).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minLines": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Fewest lines of a duplicated block. Default 5."
+        },
+        "minTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Fewest tokens of a duplicated block. Default 50."
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Globs jscpd skips. Default: tests, specs, e2e, generated and build output."
+        }
+      }
+    },
+    "complexity": {
+      "description": "Cognitive complexity (sonarjs for TypeScript, PMD for Java).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "A function above this score is a finding. Default 15 (Sonar S3776, PMD default)."
+        }
+      }
+    },
+    "debt": {
+      "description": "Remediation minutes per finding kind (SonarQube model). A complex function is `base` plus `perPoint` per point over the threshold.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ratchet": {
+          "type": "number",
+          "minimum": 0
+        },
+        "duplicated-block": {
+          "type": "number",
+          "minimum": 0
+        },
+        "complex-function": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "base",
+            "perPoint"
+          ],
+          "properties": {
+            "base": {
+              "type": "number",
+              "minimum": 0
+            },
+            "perPoint": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "dead-export": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

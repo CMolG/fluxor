@@ -126,7 +126,12 @@ FIXTURES = {
             JAVA.format("RefundService"),
         "backend/contexts/iam/iam-domain/pom.xml": POM.format("iam-domain", ""),
         "backend/contexts/iam/iam-domain/src/main/java/x/ApiKey.java": JAVA.format("ApiKey"),
-        "alt-harness/config/topology.json": json.dumps({"route": {"packages": ["libs/*"]}}),
+        "backend/contexts/billing/billing-domain/src/main/java/x/BillingDeletion.java":
+            JAVA.format("BillingDeletion"),
+        "backend/contexts/iam/iam-domain/src/main/java/x/IamDeletion.java": JAVA.format("IamDeletion"),
+        "backend/apps/api/src/main/java/x/api/account/AccountDeletionService.java":
+            JAVA.format("AccountDeletionService"),
+        "alt-harness/config/topology.json": json.dumps({"route": {"packages": ["libs/*"], "maven": {"contexts": ["backend/contexts/*/*"] if False else ["backend/contexts/*"], "packages": ["backend/apps/api/src/main/java/x/api/*"]}}}),
     },
 }
 
@@ -224,12 +229,18 @@ def main() -> int:
     expect("maven: verify with no config runs only the generic checks", run(maven, "verify"), 0,
            ["Clean topology: 1 packages", "only the generic checks ran"])
     expect("maven: route autodetects contexts from the reactor", run(maven, "route"), 0,
-           ["Maven contexts", "billing", "Wallet, WalletRepository", "iam", "ApiKey", "2 contexts."],
+           ["Maven contexts", "billing", "Wallet, BillingDeletion, WalletRepository", "iam", "ApiKey", "2 contexts."],
            ["TypeScript packages", "gone"])
     expect("maven: route <term> finds the context", run(maven, "route", "wallet"), 0,
            ["'wallet' lives in:", "backend/contexts/billing", "Wallet"])
     expect("maven: route falls back to non-domain modules for operations",
            run(maven, "route", "refund"), 0, ["RefundService"])
+    expect("maven: a word equal to a context name scopes the search to it",
+           run(maven, "route", "billing deletion"), 0, ["backend/contexts/billing", "BillingDeletion"],
+           ["IamDeletion"])
+    expect("maven: route <term> also answers an app feature package",
+           run(maven, "route", "account deletion", harness=maven / "alt-harness"), 0,
+           ["backend/apps/api/src/main/java/x/api/account", "AccountDeletionService"])
     expect("maven: route says so when a term is unknown", run(maven, "route", "zzqx"), 0,
            ["does not appear"])
     expect("maven: route adds TS packages from config via HARNESS_DIR",

@@ -32,6 +32,7 @@ COMPANIONS = {"ceet-core", "ceet-autodiscover", "ceet-impersonator", "ceet-sub-a
 class Detect(unittest.TestCase):
     def setUp(self):
         self.project = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.project, True)
         self.packs = self.project / ".harness" / "packs"
 
     def tearDown(self):

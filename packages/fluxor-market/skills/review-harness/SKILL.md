@@ -69,7 +69,9 @@ Output lines are `ok`, `info`, `WARN` (an optional piece is missing, or somethin
    copy in `.claude/rules/` when Claude Code is a provider, and both `load: scoped` and
    `load: on-demand` must be named in the index as `rules/<file>`. Also warned: the index importing anything beyond
    `rules/*.md` and `INVARIANTS.md` (imports are transitive: one extra `@` rides in every session,
-   forever), and a `rules/projects/*.md` that no subproject `AGENTS.md` imports.
+   forever), and a `rules/projects/*.md` that no subproject `AGENTS.md` imports. In a harness pulled
+   from Fluxor, a hook item's fallback rule is imported by `.harness/agents.md` while the hook is
+   unwired on the machine, and is dormant (passes) once `.claude/settings.local.json` wires it.
 4. **`AGENTS.md` / `CLAUDE.md` have no body.** Each one is a pointer: at most `pointerMaxLines`
    non-blank lines and at least one `@` import that resolves. When the body lives in
    `.harness/rules/`, a local copy goes stale the moment someone edits the original. For Claude
@@ -98,7 +100,10 @@ Output lines are `ok`, `info`, `WARN` (an optional piece is missing, or somethin
    runner (default `test-hooks.sh`), or a test file matching `hookBench.testPatterns` (for a hook
    whose behavior is a script, such as a heartbeat or a lock, rather than a decision). By default a blocking (`PreToolUse`) hook without a bench
    `FAILS` and any other hook only warns (a `Stop` or `SessionStart` hook often has to be tested by
-   hand). A script that has cases but is wired by no provider is warned as a dead guardrail.
+   hand). A script that has cases but is wired by no provider is warned as a dead guardrail. In a
+   harness pulled from Fluxor, a hook item (the `<key>.json` manifest fluxor-sync writes beside it)
+   is tested where it is authored, so it passes without a local bench; a dotted own item
+   (`acme.lint.sh`) also finds the cases of the bare name it runs (`lint.cases.tsv`).
 8. **Skills.** Every entry in `.harness/skills/` has a `SKILL.md` whose frontmatter `name` matches
    its folder and whose `description` is not empty: the description is the only thing an agent
    reads when deciding whether to use it. Broken skill symlinks fail.

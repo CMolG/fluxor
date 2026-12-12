@@ -1,0 +1,50 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "code-review-ultra",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Runs a deep multi-agent review in the cloud with /code-review ultra. Only the owner starts it.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli"
+    }
+  ],
+  "roles": [
+    "code-reviewer"
+  ],
+  "toolTier": "comment",
+  "useWhen": "The owner wants the costliest review of a branch or pull request.",
+  "avoidWhen": "Any session that is not the owner: it is billed after three free runs and no agent can start it.",
+  "approaches": [
+    {
+      "id": "ultra",
+      "invoke": "/code-review ultra",
+      "inputs": [
+        "the branch or pull request number"
+      ],
+      "evidence": [
+        "the cloud review link"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "step": "The owner types /code-review ultra. It is cloud based and paid after 3 free runs.",
+      "person": true
+    }
+  ],
+  "readiness": {
+    "check": "/code-review ultra",
+    "expect": "the review starts in the cloud"
+  },
+  "costClass": "paid"
+}

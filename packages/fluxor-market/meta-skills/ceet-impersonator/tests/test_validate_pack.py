@@ -34,6 +34,7 @@ BACKEND = SKILL.parent / "ceet-backend-engineer"
 class ValidatePack(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         subprocess.run(["git", "init", "-q"], cwd=self.tmp, check=True)
         self.packs = self.tmp / ".harness" / "packs"
 

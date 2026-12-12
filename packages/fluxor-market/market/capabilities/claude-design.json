@@ -1,0 +1,55 @@
+{
+  "$schema": "../../schemas/capability.schema.json",
+  "id": "claude-design",
+  "kind": "capability",
+  "version": "1.0.0",
+  "summary": "Design in Claude Code: /design opens a design session and the Artifact Design template produces a design a person can open.",
+  "providers": [
+    "anthropic-subscription"
+  ],
+  "unavailableOn": [
+    "bedrock",
+    "vertex",
+    "foundry",
+    "api-key"
+  ],
+  "surfaces": [
+    {
+      "name": "claude-code-cli",
+      "minVersion": "2.1.265"
+    }
+  ],
+  "roles": [
+    "ux-ui-designer",
+    "frontend-developer",
+    "design-engineer"
+  ],
+  "toolTier": "comment",
+  "useWhen": "A card with the touches-ui signal needs a visual design before it is built.",
+  "avoidWhen": "The card changes no screen, or the client is not signed in with a subscription.",
+  "approaches": [
+    {
+      "id": "artifact-design",
+      "invoke": "/design",
+      "inputs": [
+        "the card's brief",
+        "the design system tokens"
+      ],
+      "evidence": [
+        "artifactUrl",
+        "access"
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "step": "Run /design once and accept the consent prompt.",
+      "person": true
+    }
+  ],
+  "readiness": {
+    "check": "/design",
+    "expect": "the design session opens"
+  },
+  "costClass": "session"
+}

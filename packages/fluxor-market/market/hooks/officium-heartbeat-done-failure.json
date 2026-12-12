@@ -2,7 +2,7 @@
   "$schema": "../../schemas/hook.schema.json",
   "id": "officium-heartbeat-done-failure",
   "kind": "hook",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Stops the heartbeat ticker of a shell call that failed or was interrupted, which never reaches the postTool hook; sends nothing.",
   "tags": [
     "officium",

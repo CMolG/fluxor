@@ -239,6 +239,7 @@ def serve(state: Fluxor):
 class Sync(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = self.tmp / "project"
         self.root.mkdir()
         self.fluxor = Fluxor()
@@ -256,10 +257,10 @@ class Sync(unittest.TestCase):
         patcher.start()
         os.environ.pop("CLAUDE_PROJECT_DIR", None)
         os.environ.pop("FLUXOR_SERVER", None)
+        os.environ.pop("AUTOLOOP_SLOT", None)  # say() is quiet in a loop session (JAVA-2238); a test wanting that sets it
         self.addCleanup(patcher.stop)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def run_sync(self, *args) -> tuple[int, str]:
         out = io.StringIO()
@@ -332,6 +333,21 @@ class Sync(unittest.TestCase):
 
     # ── idempotence ──────────────────────────────────────────────────────────────────────────────
 
+    def test_an_autoloop_session_gets_no_status_line_from_the_pull(self):
+        # The line would differ at every start and break the byte-identical start context the cache reads (JAVA-2238).
+        self.init()
+        with mock.patch.dict(os.environ, {"AUTOLOOP_SLOT": "1"}):
+            code, out = self.run_sync("pull")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("up to date", out)
+
+    def test_the_suite_ignores_an_autoloop_slot_it_inherits(self):
+        with mock.patch.dict(os.environ, {"AUTOLOOP_SLOT": "7"}):
+            case = type(self)("test_a_second_pull_with_nothing_changed_writes_and_downloads_nothing")
+            result = unittest.TestResult()
+            case.run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
     def test_a_second_pull_with_nothing_changed_writes_and_downloads_nothing(self):
         self.init()
         files = [p for p in self.root.rglob("*") if p.is_file()]
@@ -342,6 +358,19 @@ class Sync(unittest.TestCase):
         self.assertIn("up to date", out)
         self.assertEqual({p: p.stat().st_mtime_ns for p in files}, before)
         self.assertEqual(len(self.blob_downloads()), downloads)
+
+    def test_unchanged_revision_reports_a_missing_file_without_overwriting_local_edits(self):
+        self.init()
+        missing = ".harness/skills/research/SKILL.md"
+        (self.root / missing).unlink()
+        (self.root / ".harness/rules/review.md").write_text("Local notes")
+        code, out = self.run_sync("pull")
+        self.assertEqual(code, 0)
+        self.assertNotIn("up to date", out)
+        self.assertIn("missing", out)
+        self.assertIn(missing, out)
+        self.assertEqual(self.read(".harness/rules/review.md"), "Local notes")
+        self.assertFalse((self.root / missing).exists())
 
     def test_the_cache_spares_a_download_the_disk_does_not_have(self):
         self.init()
@@ -807,9 +836,28 @@ class Sync(unittest.TestCase):
         self.assertEqual(fluxor_sync.hook_clients(manifest), ["claude"])
         self.assertIn("(shell tools)", fluxor_sync.describe_hook(manifest))
 
+    def test_a_wsl_project_runs_its_sh_hooks_through_wsl_exe_on_windows(self):
+        # card://JAVA-2603: a bare .sh opened through the Windows association popped a mintty window per hook.
+        manifest = {"key": "guard", "event": "preTool", "tools": ["shell"],
+                    "scripts": {"sh": {"path": ".harness/hooks/guard.sh"}, "ps1": {"path": ".harness/hooks/guard.ps1"}}}
+        self.assertEqual(fluxor_sync.hook_handler("codex", manifest, "Ubuntu")["commandWindows"],
+                         "wsl.exe -d Ubuntu -e bash .harness/hooks/guard.sh")
+        self.assertEqual(fluxor_sync.hook_handler("codex", manifest)["commandWindows"],
+                         'powershell -NoProfile -ExecutionPolicy Bypass -File ".harness/hooks/guard.ps1"')
+        only_sh = {**manifest, "scripts": {"sh": {"path": ".harness/hooks/guard.sh"}}}
+        self.assertEqual(fluxor_sync.hook_handler("codex", only_sh, "Ubuntu")["commandWindows"],
+                         "wsl.exe -d Ubuntu -e bash .harness/hooks/guard.sh")
+        self.assertNotIn("commandWindows", fluxor_sync.hook_handler("codex", only_sh))
+        with mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu-24.04"}):
+            self.assertEqual(fluxor_sync.wsl_distro(Path("/home/me/project")), "Ubuntu-24.04" if os.name != "nt" else None)
+        with mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": "bad name; rm -rf"}):
+            self.assertIsNone(fluxor_sync.wsl_distro(Path("/home/me/project")) if os.name != "nt" else None)
+
     def test_consent_wires_each_client_and_the_fallback_steps_back(self):
         self.with_hooks()
         self.init()
+        # Off WSL: the PowerShell twin is the Windows command (a WSL project's is the wsl.exe one, tested above).
+        self.enterContext(mock.patch.dict(os.environ, {"WSL_DISTRO_NAME": ""}))
         code, out = self.run_sync("approve", "--consented", "guard", "blocked")
         self.assertEqual(code, 0, out)
         self.assertIn("approved guard", out)
@@ -1064,6 +1112,38 @@ class Sync(unittest.TestCase):
         self.assertNotIn("edited locally", out)
         self.assertEqual({p: p.stat().st_mtime_ns for p in files}, before)
         self.assertIn("PreToolUse", self.commands())
+
+    # ── merge identity (card://JAVA-2342) ─────────────────────────────────────────────────────────
+
+    @staticmethod
+    def entry(command, **extra):
+        return {"matcher": "Bash", "hooks": [{"type": "command", "command": command, **extra}]}
+
+    def test_a_hand_tweaked_copy_of_a_wired_entry_is_replaced_in_place_never_duplicated(self):
+        document = {"hooks": {"Stop": [self.entry("a.sh", timeout=15), self.entry("mine.sh")]}}
+        add = {"hooks": {"Stop": [self.entry("a.sh")]}}
+        self.assertTrue(fluxor_sync.merge_entries(document, add, None))
+        self.assertEqual(document["hooks"]["Stop"], [self.entry("a.sh"), self.entry("mine.sh")])
+
+    def test_merging_twice_writes_the_same_bytes(self):
+        document = {"hooks": {"Stop": [self.entry("a.sh", timeout=15)]}}
+        add = {"hooks": {"Stop": [self.entry("a.sh")]}}
+        fluxor_sync.merge_entries(document, add, add)
+        first = fluxor_sync.dump_json(document)
+        self.assertFalse(fluxor_sync.merge_entries(document, add, add))
+        self.assertEqual(fluxor_sync.dump_json(document), first)
+
+    def test_an_event_emptied_and_refilled_keeps_its_position(self):
+        document = {"hooks": {"PreToolUse": [self.entry("a.sh")], "Stop": [self.entry("b.sh")]}}
+        add = {"hooks": {"PreToolUse": [self.entry("a.sh")]}}
+        fluxor_sync.merge_entries(document, add, add)
+        self.assertEqual(list(document["hooks"]), ["PreToolUse", "Stop"])
+
+    def test_unwiring_removes_a_hand_tweaked_copy_too(self):
+        document = {"hooks": {"Stop": [self.entry("a.sh", timeout=15), self.entry("mine.sh")]}}
+        drop = {"hooks": {"Stop": [self.entry("a.sh")]}}
+        self.assertTrue(fluxor_sync.merge_entries(document, {"hooks": {}}, drop))
+        self.assertEqual(document["hooks"]["Stop"], [self.entry("mine.sh")])
 
     def test_approve_with_neither_all_nor_keys_says_what_it_takes(self):
         for args, message in ((("approve",), "approve takes --all or hook keys\n"),
@@ -1452,6 +1532,60 @@ class Sync(unittest.TestCase):
             self.assertIn("outside the project", out)
         self.assertEqual(sorted(p.relative_to(elsewhere).as_posix() for p in elsewhere.rglob("*")), before)
         self.assertEqual(len(self.fluxor.requests), requests, "nothing was asked of Fluxor either")
+
+    def lock_of(self, names: list[str]) -> dict:
+        for name in names:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x\n", encoding="utf-8")
+        digest = fluxor_sync.sha256_bytes(b"x\n")
+        return {"files": {name: {"sha256": digest} for name in names}}
+
+    def count_resolves(self, files_per_folder: int) -> int:
+        names = [f"d{d}/f{i}.md" for d in range(3) for i in range(files_per_folder)]
+        lock = self.lock_of(names)
+        real, calls = os.path.realpath, []
+        fluxor_sync._FOLDERS = {}
+        self.addCleanup(setattr, fluxor_sync, "_FOLDERS", None)
+        with mock.patch("os.path.realpath", lambda *a, **k: calls.append(a) or real(*a, **k)):
+            self.assertEqual(fluxor_sync.edited_files(self.root, lock), [])
+        return len(calls)
+
+    def test_resolves_follow_the_folders_not_the_files(self):
+        few = self.count_resolves(4)
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+        many = self.count_resolves(40)
+        self.assertEqual(few, many)
+        self.assertLessEqual(many, 3 + 2)
+
+    def test_a_link_leaf_inside_the_project_is_inside_and_one_leading_out_is_not(self):
+        self.lock_of(["AGENTS.md"])
+        outside = self.tmp / "outside.md"
+        outside.write_text("o\n", encoding="utf-8")
+        self.link(self.root / "CLAUDE.md", "AGENTS.md")
+        self.link(self.root / "OUT.md", outside)
+        fluxor_sync._FOLDERS = {}
+        self.addCleanup(setattr, fluxor_sync, "_FOLDERS", None)
+        self.assertFalse(fluxor_sync.escapes(self.root, self.root / "CLAUDE.md"))
+        self.assertTrue(fluxor_sync.escapes(self.root, self.root / "OUT.md"))
+
+    def test_a_missing_leaf_in_a_real_folder_is_inside(self):
+        self.lock_of(["a/f.md"])
+        fluxor_sync._FOLDERS = {}
+        self.addCleanup(setattr, fluxor_sync, "_FOLDERS", None)
+        self.assertFalse(fluxor_sync.escapes(self.root, self.root / "a/new/deeper.md"))
+
+    def test_a_reparse_point_leaf_is_resolved_in_full(self):
+        self.lock_of(["a/f.md"])
+        path = self.root / "a/f.md"
+        real = os.lstat(path)
+        fake = mock.Mock(st_mode=real.st_mode, st_reparse_tag=0xA000001D, st_file_attributes=0x400)
+        fluxor_sync._FOLDERS = {}
+        self.addCleanup(setattr, fluxor_sync, "_FOLDERS", None)
+        with mock.patch("os.lstat", return_value=fake), mock.patch.object(Path, "resolve", autospec=True,
+                                                                         side_effect=lambda self_, strict=False: self.tmp / 'x' if self_ == path else self_):
+            self.assertTrue(fluxor_sync.escapes(self.root, path))
 
 
 if __name__ == "__main__":

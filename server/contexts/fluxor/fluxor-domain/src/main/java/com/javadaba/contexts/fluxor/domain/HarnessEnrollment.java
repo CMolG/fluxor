@@ -16,5 +16,12 @@ public record HarnessEnrollment(
         Instant expiresAt,
         Instant consumedAt,
         UUID deviceId,
-        Instant createdAt) {
+        Instant createdAt,
+        UUID signInFamily) {
+
+    /** An enrollment not bound to an MCP client's authorization (the web mint). */
+    public HarnessEnrollment(UUID id, String codeHash, UUID accountId, Instant expiresAt, Instant consumedAt,
+            UUID deviceId, Instant createdAt) {
+        this(id, codeHash, accountId, expiresAt, consumedAt, deviceId, createdAt, null);
+    }
 }

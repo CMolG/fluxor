@@ -60,7 +60,7 @@ CONFIG_KEYS = {
     "phantoms": {"scope", "rootDependencies", "ignore"},
     "group": {"packages", "isolated", "leaf", "mayDependOn", "reason"},
     "route": {"maven", "packages", "patternSuffixes", "note"},
-    "maven": {"root", "contexts", "domainSuffix", "expectedLayers", "excludeTypePaths"},
+    "maven": {"root", "contexts", "packages", "domainSuffix", "expectedLayers", "excludeTypePaths"},
 }
 
 # A real import, not any string: the specifier has to come right after `from`, `import`,
@@ -791,6 +791,20 @@ def module_types(module: Path, root: Path, excluded: list[str]) -> list[str]:
     return types
 
 
+def module_types_in(base: Path, root: Path, excluded: list[str]) -> list[str]:
+    """Type names of the Java/Kotlin files under one directory (a package, not a module)."""
+    return [f.stem for f in sorted(base.rglob("*"))
+            if f.suffix in (".java", ".kt") and f.stem not in ("package-info", "module-info")
+            and not (excluded and matches_any(f.relative_to(root).as_posix(), excluded))]
+
+
+def module_types_in(base: Path, root: Path, excluded: list[str]) -> list[str]:
+    """Type names of the Java/Kotlin files under one directory (a package, not a module)."""
+    return [f.stem for f in sorted(base.rglob("*"))
+            if f.suffix in (".java", ".kt") and f.stem not in ("package-info", "module-info")
+            and not (excluded and matches_any(f.relative_to(root).as_posix(), excluded))]
+
+
 def maven_contexts(root: Path, rcfg: dict) -> dict[str, dict]:
     mcfg = rcfg.get("maven", {})
     if mcfg is False:
@@ -827,6 +841,17 @@ def maven_contexts(root: Path, rcfg: dict) -> dict[str, dict]:
             layers = {m.name[len(ctx) + 1:] if m.name.startswith(ctx + "-") else m.name
                       for m in inside if rel[m] != d}
             add(ctx, d, domain or others, others if domain else [], layers)
+        # Feature packages inside a module (e.g. an app's `account` package) are targets too,
+        # searched after the contexts: their types are "other" vocabulary, never domain.
+        pkg_glob = mcfg.get("packages")
+        if pkg_glob:
+            pats = [pkg_glob] if isinstance(pkg_glob, str) else list(pkg_glob)
+            for d in expand_dirs(root, pats):
+                name = d.split("/")[-1]
+                key = "pkg:" + d
+                ctxs[key] = {"name": name, "dir": d, "layers": set(), "missing": [],
+                             "domain_module": False, "package": True, "types": [],
+                             "others": module_types_in(root / d, root, excluded)}
         return ctxs
 
     for m in modules:
@@ -901,13 +926,24 @@ def route(root: Path, cfg: dict, cfg_path: Path, term: str | None) -> str:
         words = [w for w in re.split(r"[^a-z0-9]+", term.lower()) if len(w) > 2] or [term.lower()]
         lines = []
         for label, ctxs in sources:
-            hits = {k: [t for t in dict.fromkeys(c["types"]) if any(w in t.lower() for w in words)]
+            # A word that IS a context's name scopes the search to that context first.
+            ws = words
+            named = {k: c for k, c in ctxs.items() if c["name"].lower() in words}
+            if named:
+                scoped = {k: [t for t in dict.fromkeys(c["types"] + c["others"])
+                              if any(w in t.lower() for w in words if w != c["name"].lower())]
+                          for k, c in named.items()}
+                scoped = {k: v for k, v in scoped.items() if v}
+                if scoped:
+                    ctxs = {k: ctxs[k] for k in scoped}
+                    ws = [w for w in words if w not in {c["name"].lower() for c in named.values()}]
+            hits = {k: [t for t in dict.fromkeys(c["types"]) if any(w in t.lower() for w in ws)]
                     for k, c in ctxs.items()}
             hits = {k: v for k, v in hits.items() if v}
             if not hits:
                 # Second hop, only when the domain has no answer: a concept can be an OPERATION
                 # with no type of its own (an `...UnsubscribeService` in the application layer).
-                hits = {k: [t for t in dict.fromkeys(c["others"]) if any(w in t.lower() for w in words)]
+                hits = {k: [t for t in dict.fromkeys(c["others"]) if any(w in t.lower() for w in ws)]
                         for k, c in ctxs.items()}
                 hits = {k: v for k, v in hits.items() if v}
             for k, types in sorted(hits.items(), key=lambda kv: (-len(kv[1]), kv[0])):
@@ -995,6 +1031,10 @@ def main(argv: list[str]) -> int:
     failures, notes, rules = check(root, cfg, ws, res)
     failures = problems + failures
     notes = ws["notes"] + notes
+    if "--json" in argv[2:]:
+        print(json.dumps({"packages": len(pkgs), "rules": rules, "cycles": len(find_cycles(res["graph"])),
+                          "violations": failures, "notes": notes}))
+        return 1 if failures else 0
     checked = f"cycles, phantoms (scope: {res['scope']}), {rules} layering rule(s)"
     if not cfg_path.is_file():
         checked += f" -- no config at {cfg_path}, so only the generic checks ran"

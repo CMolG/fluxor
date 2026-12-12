@@ -1,0 +1,332 @@
+{
+  "canvas": {
+    "version": 1,
+    "name": "Human gate",
+    "description": "",
+    "contextMode": "blind",
+    "nodes": [
+      {
+        "id": "plan",
+        "kind": "step",
+        "x": 0,
+        "y": 0,
+        "width": 300,
+        "height": 190,
+        "title": "Plan",
+        "description": "",
+        "prompt": "Write the plan.",
+        "stepType": "llm_call"
+      },
+      {
+        "id": "gate",
+        "kind": "step",
+        "x": 420,
+        "y": 0,
+        "width": 300,
+        "height": 190,
+        "title": "Approve the plan",
+        "description": "",
+        "prompt": "Is this plan ready to build?",
+        "stepType": "human_gate"
+      }
+    ],
+    "edges": [
+      {
+        "id": "forward",
+        "source": "plan",
+        "target": "gate",
+        "sourceHandle": "right",
+        "targetHandle": "left",
+        "kind": "link"
+      },
+      {
+        "id": "return",
+        "source": "gate",
+        "target": "plan",
+        "sourceHandle": "bottom",
+        "targetHandle": "bottom",
+        "kind": "loop",
+        "maxIterations": 3
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "omitted gate",
+      "node": {},
+      "expected": {
+        "approvers": "starter"
+      }
+    },
+    {
+      "name": "null gate",
+      "node": {
+        "gate": null
+      },
+      "expected": {
+        "approvers": "starter"
+      }
+    },
+    {
+      "name": "empty settings",
+      "node": {
+        "gate": {}
+      },
+      "expected": {
+        "approvers": "starter"
+      }
+    },
+    {
+      "name": "reminder only",
+      "node": {
+        "gate": {
+          "remindAfterDays": 2
+        }
+      },
+      "expected": {
+        "approvers": "starter",
+        "remindAfterDays": 2
+      }
+    },
+    {
+      "name": "null audience with reminder",
+      "node": {
+        "gate": {
+          "approvers": null,
+          "remindAfterDays": 2
+        }
+      },
+      "expected": {
+        "approvers": "starter",
+        "remindAfterDays": 2
+      }
+    },
+    {
+      "name": "null reminder",
+      "node": {
+        "gate": {
+          "approvers": "project",
+          "remindAfterDays": null
+        }
+      },
+      "expected": {
+        "approvers": "project"
+      }
+    },
+    {
+      "name": "both null",
+      "node": {
+        "gate": {
+          "approvers": null,
+          "remindAfterDays": null
+        }
+      },
+      "expected": {
+        "approvers": "starter"
+      }
+    },
+    {
+      "name": "starter",
+      "node": {
+        "gate": {
+          "approvers": "starter"
+        }
+      },
+      "expected": {
+        "approvers": "starter"
+      }
+    },
+    {
+      "name": "project",
+      "node": {
+        "gate": {
+          "approvers": "project"
+        }
+      },
+      "expected": {
+        "approvers": "project"
+      }
+    },
+    {
+      "name": "minimum reminder",
+      "node": {
+        "gate": {
+          "approvers": "starter",
+          "remindAfterDays": 1
+        }
+      },
+      "expected": {
+        "approvers": "starter",
+        "remindAfterDays": 1
+      }
+    },
+    {
+      "name": "maximum reminder",
+      "node": {
+        "gate": {
+          "approvers": "project",
+          "remindAfterDays": 30
+        }
+      },
+      "expected": {
+        "approvers": "project",
+        "remindAfterDays": 30
+      }
+    },
+    {
+      "name": "unknown key",
+      "node": {
+        "gate": {
+          "approvers": "starter",
+          "extra": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "scalar gate",
+      "node": {
+        "gate": 4
+      },
+      "expected": null
+    },
+    {
+      "name": "array gate",
+      "node": {
+        "gate": []
+      },
+      "expected": null
+    },
+    {
+      "name": "string gate",
+      "node": {
+        "gate": "starter"
+      },
+      "expected": null
+    },
+    {
+      "name": "boolean gate",
+      "node": {
+        "gate": false
+      },
+      "expected": null
+    },
+    {
+      "name": "unknown audience",
+      "node": {
+        "gate": {
+          "approvers": "anyone"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "number audience",
+      "node": {
+        "gate": {
+          "approvers": 1
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "boolean audience",
+      "node": {
+        "gate": {
+          "approvers": false
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "object audience",
+      "node": {
+        "gate": {
+          "approvers": {}
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "array audience",
+      "node": {
+        "gate": {
+          "approvers": []
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "string reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": "2"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "boolean reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": true
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "object reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": {}
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "array reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": []
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "zero reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": 0
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "negative reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": -1
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "too late reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": 31
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "fraction reminder",
+      "node": {
+        "gate": {
+          "remindAfterDays": 1.5
+        }
+      },
+      "expected": null
+    }
+  ]
+}

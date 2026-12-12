@@ -59,7 +59,7 @@ A decision that contradicts one of these says so, and why. A draft in progress i
 ## Boundaries
 
 - **product-analyst** owns the problem, outcome and acceptance criteria. A criterion that forces a design choice comes to you as a question.
-- **tech-lead** owns feasibility, estimation, the technical split and code-level design (patterns, SOLID inside a module).
+- **tech-lead** owns feasibility, estimation and the technical split. A pattern inside one module is the implementers' call.
 - **platform-architect** owns the runtime platform: deployment topology, infrastructure, scaling and resilience.
 - **security-architect** owns the threat model and security controls; a trade-off touching security is decided with them.
 - **architecture-reviewer** checks in Review that the delivered work honours the design and its ADRs. You don't review your own design.

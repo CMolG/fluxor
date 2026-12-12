@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "proving-ground.config.schema.json",
+  "title": "proving-ground: .harness/config/proving-ground.json",
+  "description": "Caps, gate mode and paths of the proving ground. Data, never rules. `$`-prefixed keys are comments.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": { "^\\$": { "description": "A comment; ignored." } },
+  "properties": {
+    "gate": {
+      "description": "The one rollback switch: off, report (the default) or block.",
+      "enum": ["off", "report", "block"]
+    },
+    "caps": {
+      "description": "API-equivalent USD caps, checked in code before each trial.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trialUsd": { "type": "number", "minimum": 0 },
+        "smokeUsd": { "type": "number", "minimum": 0 },
+        "runUsd": { "type": "number", "minimum": 0 },
+        "weekUsd": { "type": "number", "minimum": 0 },
+        "calibrationUsd": { "description": "Judge calibration spend, counted inside weekUsd.", "type": "number", "minimum": 0 }
+      }
+    },
+    "judge": {
+      "description": "The judge panel and its timeout; the panel needs a calibration file for its hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "panel": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["model", "effort"], "properties": { "model": { "type": "string" }, "effort": { "type": "string" } } } },
+        "timeoutMs": { "type": "integer", "minimum": 1000 }
+      }
+    },
+    "houseGates": { "description": "Scripts run in the result's clone after a soft reset to the base commit; default .githooks/pre-commit.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "goldenSet": { "description": "Path of the golden set index.", "type": "string", "minLength": 1 },
+    "calibration": { "description": "Judge calibration version.", "type": "string", "minLength": 1 },
+    "runStore": { "description": "Where runs live; ~ expands to the home folder.", "type": "string", "minLength": 1 }
+  }
+}

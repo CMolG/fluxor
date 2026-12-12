@@ -38,6 +38,9 @@ snapshot's hash is its ETag, so an unchanged harness answers 304 and nothing her
   prints what to ask. Until then, and again whenever a pull brings a new hash, the hook's `fallback`
   directive is what the agent reads. A script edited on disk is not the one the manifest names, so
   every pull, up to date or not, unwires its hook until `pull --force` restores it (card://JAVA-670).
+- A worktree inherits the hook approvals of the checkout that shares its `.git`, read live from that
+  checkout's lock on every pull and never copied: same machine, same project, same sha256 only (ADR
+  0020), so a revoke there reaches the worktree, and a clone inherits nothing (card://JAVA-2234).
 - A CEET pack (card://JAVA-286) is a person's: `pack publish` uploads the one rendered at
   `.harness/packs/<pack-id>/` (its shared files, never `private/`) and attaches it to this project,
   and every pull of a project it is attached to writes it there. Nothing a project commits names it:
@@ -63,6 +66,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import socket
 import subprocess
 import sys
@@ -200,17 +204,19 @@ def edited_files(base: Path, lock: dict) -> list[tuple[str, str]]:
         if escapes(base, path):
             edited.append((rel, OUTSIDE))  # never read: its bytes are someone else's file
             continue
-        if not path.is_file():
+        try:
+            data = disk_bytes(path)  # one read answers "is it there" too: no separate is_file stat
+        except OSError:
             edited.append((rel, "deleted"))
             continue
         if mode == "block":
-            block = managed_block(disk_bytes(path).decode("utf-8", errors="replace"))
+            block = managed_block(data.decode("utf-8", errors="replace"))
             if block is None:
                 edited.append((rel, "managed block removed"))
             elif sha256_bytes(block.encode("utf-8")) != entry["sha256"]:
                 edited.append((rel, "content differs"))
             continue
-        if sha256_bytes(disk_bytes(path)) != entry["sha256"]:
+        if sha256_bytes(data) != entry["sha256"]:
             edited.append((rel, "content differs"))
         elif disk_executable(path) not in (None, entry.get("executable", False)):
             edited.append((rel, "executable bit differs"))
@@ -220,7 +226,14 @@ def edited_files(base: Path, lock: dict) -> list[tuple[str, str]]:
 # ─── Where things live ─────────────────────────────────────────────────────────────────────────────
 
 def project_root(arg: str | None) -> Path:
-    """`--root`, else `$CLAUDE_PROJECT_DIR`, else the git top level, else the current directory."""
+    """`--root`, else `$CLAUDE_PROJECT_DIR`, else the git top level, else the current directory.
+    It also fixes the harness layout (`use_layout`) every managed path is mapped through."""
+    root = find_root(arg)
+    use_layout(root)
+    return root
+
+
+def find_root(arg: str | None) -> Path:
     if arg:
         return Path(arg).resolve()
     if os.environ.get("CLAUDE_PROJECT_DIR"):
@@ -233,6 +246,70 @@ def project_root(arg: str | None) -> Path:
     except (OSError, subprocess.CalledProcessError):
         pass
     return Path.cwd().resolve()
+
+
+# card://JAVA-2194: a project may keep its harness in another folder (H) and Fluxor's own state in a
+# third (S). The server's paths keep `.harness/` as their logical prefix; `phys` maps one per machine.
+# Order: $FLUXOR_HARNESS_DIR (empty counts as unset), then `.fluxor.local.json` at the git root, then
+# `.harness`. With no override H = S = `.harness`, and `phys` is the identity.
+DEFAULT_DIR = ".harness"
+LAYOUT_FILE = ".fluxor.local.json"
+# The writer's own state (the server's OwnFiles reserved set) lives in S; everything else in H.
+STATE_ENTRIES = frozenset({"fluxor.json", "harness.lock.json", "agents.md", "bin", "packs"})
+_layout = [DEFAULT_DIR, DEFAULT_DIR]
+
+
+def layout_dir(value: object, where: str) -> str:
+    if not isinstance(value, str) or not value or value.startswith("/") or "\\" in value:
+        raise SyncError(f"{where}: {value!r} is not a folder of this project (a relative path)")
+    parts = PurePosixPath(value).parts
+    if ".." in parts or (parts and ":" in parts[0]) or parts[0] == ".git":
+        raise SyncError(f"{where}: {value!r} is not a folder of this project (no `..`, never `.git`)")
+    return str(PurePosixPath(value))
+
+
+def harness_layout(root: Path) -> tuple[str, str]:
+    """(H, S): the harness folder and the folder of Fluxor's own state."""
+    env = os.environ.get("FLUXOR_HARNESS_DIR")
+    config: dict = {}
+    path = root / LAYOUT_FILE
+    if path.is_file():
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SyncError(f"{LAYOUT_FILE} is not valid JSON ({exc})") from exc
+        if not isinstance(config, dict):
+            raise SyncError(f"{LAYOUT_FILE} must hold a JSON object")
+    harness = env if env else config.get("harnessDir", DEFAULT_DIR)
+    harness = layout_dir(harness, "FLUXOR_HARNESS_DIR" if env else f"{LAYOUT_FILE} harnessDir")
+    local = config.get("localDir")
+    state = layout_dir(local, f"{LAYOUT_FILE} localDir") if local is not None else harness
+    for folder in (harness, state):
+        if folder != DEFAULT_DIR and escapes(root, root / folder):
+            raise SyncError(f"{folder} {OUTSIDE}; nothing was read or written")
+    return harness, state
+
+
+def harness_env() -> str:
+    """The shell prefix that tells a market hook where the harness is, only when it is not `.harness`."""
+    return "" if _layout[0] == DEFAULT_DIR else f'HARNESS_DIR="$CLAUDE_PROJECT_DIR/{_layout[0]}" '
+
+
+def split_layout() -> bool:
+    return _layout[0] != _layout[1]
+
+
+def use_layout(root: Path) -> None:
+    _layout[0], _layout[1] = harness_layout(root)
+
+
+def phys(rel: str) -> str:
+    """A server path (`.harness/x`) as this machine keeps it; anything else is returned as it is."""
+    if rel != DEFAULT_DIR and not rel.startswith(DEFAULT_DIR + "/"):
+        return rel
+    rest = rel[len(DEFAULT_DIR) + 1:]
+    folder = _layout[1] if rest.split("/", 1)[0] in STATE_ENTRIES else _layout[0]
+    return f"{folder}/{rest}" if rest else _layout[0]
 
 
 def config_dir() -> Path:
@@ -260,7 +337,7 @@ def legacy_token_path() -> Path:
 
 
 def read_config(root: Path) -> dict:
-    path = root / CONFIG
+    path = root / phys(CONFIG)
     if not path.is_file():
         return {}
     try:
@@ -426,11 +503,59 @@ def safe_path(root: Path, rel: str) -> Path:
     parts = PurePosixPath(rel).parts
     if not rel or rel.startswith("/") or "\\" in rel or ".." in parts or (parts and ":" in parts[0]):
         raise SyncError(f"the snapshot lists a path outside the project: {rel!r}")
-    return root / rel
+    return root / phys(rel)
+
+
+# An autoloop session (AUTOLOOP_SLOT set) gets no routine status lines: they would differ at every start and
+# break the byte-identical start context its cache reads (JAVA-2238).
+def say(line):
+    if not os.environ.get("AUTOLOOP_SLOT"):
+        print(line)
 
 
 # Why a path was left alone, worded so it names the path and never where a link points.
 OUTSIDE = "resolves outside the project (a symlink leads out of it, or loops)"
+
+
+_FOLDERS: dict[Path, Path] | None = None  # one command's resolved folders; None outside a command
+
+
+def resolved_folder(folder: Path) -> Path:
+    """`folder.resolve(strict=True)`, once per command: on a network share each resolve is a round trip."""
+    if _FOLDERS is None:
+        return folder.resolve(strict=True)
+    if folder not in _FOLDERS:
+        known = next((p for p in folder.parents if p in _FOLDERS), None)
+        if known is None or folder.name in ("", ".", ".."):
+            _FOLDERS[folder] = folder.resolve(strict=True)
+        else:
+            for step in reversed([folder, *folder.parents][: [folder, *folder.parents].index(known)]):
+                _FOLDERS[step] = plain_child(step, _FOLDERS[step.parent])
+    return _FOLDERS[folder]
+
+
+def plain_child(folder: Path, resolved_parent: Path) -> Path:
+    """A folder that holds no link is its resolved parent plus its name (one lstat); anything else is resolved."""
+    st = os.lstat(folder)
+    if is_link_like(st) or not stat.S_ISDIR(st.st_mode) or folder.name in ("", ".", ".."):
+        return folder.resolve(strict=True)
+    return resolved_parent / folder.name
+
+
+def is_link_like(st: os.stat_result) -> bool:
+    """A symlink, or any reparse point: a WSL symlink seen from Windows over 9P reads as a regular file
+    carrying a reparse tag, so `is_symlink()` alone would call it plain."""
+    return (stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_reparse_tag", 0))
+            or bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)))
+
+
+def resolve_existing(probe: Path, st: os.stat_result) -> Path:
+    """`probe.resolve(strict=True)` for a path that exists (`st` is its `lstat`), paying one resolve per
+    distinct folder: a leaf that holds no link is its resolved parent plus its name; a link, a folder
+    or an odd name is resolved in full."""
+    if is_link_like(st) or probe.name in ("", ".", "..") or probe.parent == probe:
+        return probe.resolve(strict=True)
+    return resolved_folder(probe) if stat.S_ISDIR(st.st_mode) else resolved_folder(probe.parent) / probe.name
 
 
 def escapes(base: Path, path: Path) -> bool:
@@ -439,13 +564,20 @@ def escapes(base: Path, path: Path) -> bool:
     card://JAVA-873: `safe_path` checks a path's text, and a symlink anywhere along it (committed, or
     the user's own) takes a read or a write wherever it points. So the deepest part of the path that
     exists is resolved strictly; what is left below it does not exist, so it holds no link. A path
-    that cannot be resolved (a loop: `RuntimeError` up to Python 3.12, `OSError` from 3.13) escapes."""
+    that cannot be resolved (a loop: `RuntimeError` up to Python 3.12, `OSError` from 3.13) escapes.
+    card://JAVA-2686: folders are resolved once per command, so the cost follows the folders."""
     try:
-        inside = base.resolve(strict=True)
+        inside = resolved_folder(base)
         probe = path
-        while not os.path.lexists(probe) and probe.parent != probe:
-            probe = probe.parent
-        real = probe.resolve(strict=True)
+        while True:
+            try:
+                st = os.lstat(probe)
+                break
+            except (FileNotFoundError, NotADirectoryError):
+                if probe.parent == probe:
+                    return True
+                probe = probe.parent
+        real = resolve_existing(probe, st)
     except (OSError, RuntimeError):
         return True
     return real != inside and inside not in real.parents
@@ -460,7 +592,7 @@ def check_state(root: Path) -> None:
     """The writer's own state must be the project's before anything is read from it or written to it:
     with `.harness` elsewhere every managed path would be too."""
     for rel in (".harness", CONFIG, LOCK):
-        if escapes(root, root / rel):
+        if escapes(root, root / phys(rel)):
             raise SyncError(f"{rel} {OUTSIDE}; nothing was read or written. Make it a folder or file of "
                             "this project and run the command again")
 
@@ -587,23 +719,40 @@ class Blobs:
 
 # ─── Applying a snapshot ───────────────────────────────────────────────────────────────────────────
 
+def entry_identity(entry) -> str:
+    """What makes two hook entries the same hook: the matcher and each command, never the extra keys
+    (a hand-set timeout) a copy may carry (card://JAVA-2342)."""
+    if not isinstance(entry, dict):
+        return json.dumps(entry, sort_keys=True)
+    commands = [h.get("command") for h in entry.get("hooks", []) if isinstance(h, dict)]
+    return json.dumps([entry.get("matcher"), commands])
+
+
 def merge_entries(document: dict, add: dict, drop: dict | None) -> bool:
     """Merge `add`'s `hooks.<event>` entries into `document`, after removing the ones a previous pull
-    merged (`drop`). Every other key is left alone. True when `document` changed."""
+    merged (`drop`), by identity. A hand-tweaked copy of an added entry is replaced where it stands,
+    so no hook runs twice and an unchanged harness writes the same bytes; an event keeps its position.
+    Every other key is left alone. True when `document` changed."""
     hooks = document.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise SyncError("its `hooks` is not an object")
     before = json.dumps(document, sort_keys=True)
     for event, entries in (drop or {}).get("hooks", {}).items():
         if isinstance(hooks.get(event), list):
-            hooks[event] = [e for e in hooks[event] if e not in entries]
-            if not hooks[event]:
-                del hooks[event]
+            gone = {entry_identity(e) for e in entries}
+            hooks[event] = [e for e in hooks[event] if entry_identity(e) not in gone]
     for event, entries in add.get("hooks", {}).items():
         current = hooks.setdefault(event, [])
         if not isinstance(current, list):
             raise SyncError(f"its `hooks.{event}` is not a list")
-        current.extend(e for e in entries if e not in current)
+        for entry in entries:
+            at = next((i for i, e in enumerate(current) if entry_identity(e) == entry_identity(entry)), None)
+            if at is None:
+                current.append(entry)
+            else:
+                current[at] = entry
+    for event in [e for e, v in hooks.items() if v == []]:
+        del hooks[event]
     return json.dumps(document, sort_keys=True) != before
 
 
@@ -767,7 +916,7 @@ def wire_skills(root: Path, lock: dict, report: Report) -> dict:
     """`.claude/skills` and `.agents/skills` point at `.harness/skills`: a relative symlink, or a
     managed copy where the OS refuses one or the folder already holds the user's own skills.
     Returns the copies made, `{folder: {path: sha256}}`, for the lock."""
-    source = root / SKILLS
+    source = root / phys(SKILLS)
     previous = lock.get("mirrors", {}) if isinstance(lock.get("mirrors"), dict) else {}
     mirrors = {}
     if not source.is_dir():
@@ -867,10 +1016,13 @@ def installed_hooks(root: Path, lock: dict) -> dict[str, tuple[str, str, dict]]:
     for rel, entry in sorted(lock.get("files", {}).items()):
         if entry.get("mode") != "hook":
             continue
-        path = root / rel
-        if escapes(root, path) or not path.is_file() or sha256_bytes(disk_bytes(path)) != entry.get("sha256"):
+        path = root / phys(rel)
+        if escapes(root, path) or not path.is_file():
             continue
-        manifest = parse_manifest(disk_bytes(path).decode("utf-8", errors="replace"))
+        data = disk_bytes(path)
+        if sha256_bytes(data) != entry.get("sha256"):
+            continue
+        manifest = parse_manifest(data.decode("utf-8", errors="replace"))
         if manifest:
             hooks[manifest["key"]] = (rel, entry["sha256"], manifest)
     return hooks
@@ -905,7 +1057,7 @@ def edited_scripts(root: Path, manifest: dict) -> list[str]:
     edited = []
     for kind, rel in hook_scripts(manifest).items():
         expected = scripts[kind].get("sha256")
-        path = root / rel
+        path = root / phys(rel)
         # A script linked outside is run through the link: the hash proved nothing about it.
         if not (isinstance(expected, str) and SHA256.fullmatch(expected)) or escapes(root, path) \
                 or not path.is_file() or sha256_bytes(disk_bytes(path)) != expected:
@@ -922,20 +1074,39 @@ def powershell(path: str) -> str:
     return f'powershell -NoProfile -ExecutionPolicy Bypass -File "{path}"'
 
 
-def hook_handler(client: str, manifest: dict) -> dict | None:
-    """The command entry that runs a hook in `client`, or None when it has no script to run."""
+def wsl_distro(root: Path) -> str | None:
+    """The WSL distro a project lives in, when it lives in one: read from the share path on Windows, from WSL's
+    own variable inside it. None for a project on a Windows drive or on a machine without WSL."""
+    if os.name == "nt":
+        where = wsl_share(str(root))
+        return where[0] if where else None
+    distro = os.environ.get("WSL_DISTRO_NAME", "")
+    return distro if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", distro) else None
+
+
+def wsl_command(distro: str, script: str) -> str:
+    """A `.sh` hook run in its own distro by wsl.exe (card://JAVA-2603): the client starts it from the project's
+    folder, which wsl.exe maps to the Linux path, and stdin, stdout, stderr and the exit code pass straight
+    through. A bare `.sh` was opened through the Windows file association instead: a mintty window per hook, and
+    the hook ran in Git Bash, away from the tree's own tools."""
+    return f"wsl.exe -d {distro} -e bash {script}"
+
+
+def hook_handler(client: str, manifest: dict, distro: str | None = None) -> dict | None:
+    """The command entry that runs a hook in `client`, or None when it has no script to run. `distro`: the WSL
+    distro the project lives in, which a client on Windows runs the `.sh` script in."""
     if manifest.get("dispatch"):
         # The packs' hooks for one event, run by this writer: the entry names no pack (card://JAVA-286).
         if client != "claude":
             return None
-        return {"type": "command", "command": f'{PYTHON} "$CLAUDE_PROJECT_DIR/{WRITER}" pack-hook {manifest["event"]}',
+        return {"type": "command", "command": f'{PYTHON} "$CLAUDE_PROJECT_DIR/{phys(WRITER)}" pack-hook {manifest["event"]}',
                 "timeout": PACK_HOOK_TIMEOUT}
     scripts = hook_scripts(manifest)
     if client == "claude":
         if "sh" in scripts:
-            command = f'"$CLAUDE_PROJECT_DIR"/{scripts["sh"]}'
+            command = f'{harness_env()}"$CLAUDE_PROJECT_DIR"/{phys(scripts["sh"])}'
         elif "ps1" in scripts:
-            command = powershell(f'$CLAUDE_PROJECT_DIR/{scripts["ps1"]}')
+            command = powershell(f'$CLAUDE_PROJECT_DIR/{phys(scripts["ps1"])}')
         else:
             return None
         handler = {"type": "command", "command": command}
@@ -944,7 +1115,9 @@ def hook_handler(client: str, manifest: dict) -> dict | None:
         if not scripts:
             return None
         handler = {"type": "command", "command": scripts["sh"] if "sh" in scripts else powershell(scripts["ps1"])}
-        if "sh" in scripts and "ps1" in scripts:
+        if "sh" in scripts and distro:
+            handler["commandWindows"] = wsl_command(distro, scripts["sh"])
+        elif "sh" in scripts and "ps1" in scripts:
             handler["commandWindows"] = powershell(scripts["ps1"])
     timeout = manifest.get("timeoutMs")
     if isinstance(timeout, int) and timeout > 0:
@@ -974,14 +1147,14 @@ def hook_clients(manifest: dict) -> list[str]:
     return [c for c in EVENTS if event in EVENTS[c] and hook_handler(c, manifest)]
 
 
-def desired_wiring(hooks: dict[str, dict]) -> dict:
+def desired_wiring(hooks: dict[str, dict], distro: str | None = None) -> dict:
     """What the wired hooks add to each client's file: `{client: {"hooks": {Event: [entry]},
-    "statusLine": [command]}}`, one entry per hook, in key order."""
+    "statusLine": [command]}}`, one entry per hook, in key order. `distro`: see `hook_handler`."""
     wiring: dict = {}
     for key in sorted(hooks):
         manifest = hooks[key]
         for client in hook_clients(manifest):
-            handler = hook_handler(client, manifest)
+            handler = hook_handler(client, manifest, distro)
             target = wiring.setdefault(client, {"hooks": {}})
             if manifest["event"] == STATUS_LINE:
                 target.setdefault("statusLine", []).append(handler["command"])
@@ -1009,7 +1182,7 @@ def wire_status_line(document: dict, ours: list[str], before: dict | None) -> di
             else:
                 document[STATUS_LINE] = base
         return None
-    command = ours[0] if base is None and len(ours) == 1 else STATUS_LINE_WRAPPER
+    command = ours[0] if base is None and len(ours) == 1 else STATUS_LINE_WRAPPER.replace(WRITER, phys(WRITER))
     written = {"type": "command", "command": command}
     document[STATUS_LINE] = written
     return {"written": written, "wrapped": base, "commands": ours}
@@ -1018,7 +1191,7 @@ def wire_status_line(document: dict, ours: list[str], before: dict | None) -> di
 def wire_hooks(root: Path, before: dict, hooks: dict[str, dict], report: Report) -> dict:
     """Bring each client's file to the wiring `hooks` need, removing exactly what the last wiring
     added (`before`, from the lock) and leaving every other key alone. Returns the new record."""
-    desired = desired_wiring(hooks)
+    desired = desired_wiring(hooks, wsl_distro(root))
     record = {}
     for client, rel in client_files(root).items():
         want, had = desired.get(client, {}), before.get(client) or {}
@@ -1100,7 +1273,7 @@ def unwire_from(root: Path, client: str, rel: str, had: dict, report: Report) ->
 
 def local_storage(root: Path) -> bool:
     """Whether the harness is kept out of git (card://JAVA-2010): what `init --storage local` records."""
-    return read_config(root).get("storage") == "local"
+    return split_layout() or read_config(root).get("storage") == "local"
 
 
 def client_files(root: Path) -> dict[str, str]:
@@ -1111,8 +1284,50 @@ def agents_list(block: str) -> str:
     """`.harness/agents.md`: the block's lines without its markers, each import made relative to
     `.harness/`, since an `@` resolves from the file that holds it."""
     lines = [line for line in block.splitlines(True) if line.strip() not in (BLOCK_BEGIN, BLOCK_END)]
-    body = "".join(("@" + line[len("@.harness/"):]) if line.startswith("@.harness/") else line for line in lines)
+    base = os.path.relpath(_layout[0], _layout[1]).replace(os.sep, "/")
+    prefix = "" if base == "." else base + "/"
+    body = "".join(("@" + prefix + line[len("@.harness/"):]) if line.startswith("@.harness/") else line
+                   for line in lines)
     return body.lstrip("\n")
+
+
+def git_dirs(root: Path) -> tuple[Path, str] | None:
+    """(the clone's `.git`, shared by its worktrees; `root`'s prefix inside the work tree), or None
+    outside git or when git cannot answer."""
+    git = shutil.which("git")
+    if not git:
+        return None
+    try:
+        # Windows' git refuses a clone it reaches through WSL's share ("dubious ownership"), and the
+        # harness then sat untracked in git status. This read only locates `.git`, so it trusts the folder.
+        run = subprocess.run([git, "-c", "safe.directory=*", "-C", str(root), "rev-parse", "--git-common-dir",
+                              "--show-prefix"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = run.stdout.splitlines()
+    if run.returncode != 0 or not lines:
+        return None
+    common = Path(lines[0]) if os.path.isabs(lines[0]) else (root / lines[0]).resolve()
+    return common, lines[1] if len(lines) > 1 else ""
+
+
+def inherited_approvals(root: Path, project_id: str) -> tuple[dict[str, str], str | None]:
+    """(key -> sha256, why nothing): the hook approvals of the checkout `root` is a worktree of, read
+    live from its untracked lock and never copied (card://JAVA-2234). ADR 0020 scopes consent to this
+    machine, this project and these exact hashes: a clone has another `.git`, so it inherits nothing, and
+    a hook whose hash differs is dropped by `reconcile`. Every failure inherits nothing and says why."""
+    dirs = git_dirs(root)
+    if not dirs or dirs[0].name != ".git" or dirs[0].parent == root.resolve():
+        return {}, None
+    main = dirs[0].parent
+    try:
+        config = json.loads((main / phys(CONFIG)).read_text(encoding="utf-8"))
+        lock = json.loads((main / phys(LOCK)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, f"the checkout {main} has no readable lock to inherit hook approvals from"
+    if not isinstance(config, dict) or not isinstance(lock, dict) or config.get("projectId") != project_id:
+        return {}, None
+    return pack_approvals(lock), None
 
 
 def exclude_local(root: Path, lock: dict, report: Report) -> None:
@@ -1120,25 +1335,20 @@ def exclude_local(root: Path, lock: dict, report: Report) -> None:
     `.git/info/exclude` (shared by its worktrees, never committed) naming `.harness/` but its
     `fluxor.json`, the per-machine settings and every managed file outside `.harness/` that is not a
     committed bridge. Outside git, or with the harness committed, it does nothing."""
-    git = shutil.which("git")
-    if not local_storage(root) or not git:
+    dirs = git_dirs(root)
+    if not local_storage(root) or not dirs:
         return
-    try:
-        # Windows' git refuses a clone it reaches through WSL's share ("dubious ownership"), and the
-        # harness then sat untracked in git status. This read only locates `.git`, so it trusts the folder.
-        run = subprocess.run([git, "-c", "safe.directory=*", "-C", str(root), "rev-parse", "--git-common-dir",
-                              "--show-prefix"], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return
-    lines = run.stdout.splitlines()
-    if run.returncode != 0 or not lines:
-        return
-    common = Path(lines[0]) if Path(lines[0]).is_absolute() else (root / lines[0]).resolve()
-    prefix = lines[1] if len(lines) > 1 else ""
-    outside = sorted(p for p in lock.get("files", {}) if not p.startswith(".harness/") and p not in BRIDGES)
+    common, prefix = dirs
+    outside = [] if split_layout() else sorted(
+        p for p in lock.get("files", {}) if not p.startswith(".harness/") and p not in BRIDGES)
     links = [link for link in SKILL_LINKS if (root / link).is_symlink() or link in lock.get("mirrors", {})]
-    paths = [f"/{prefix}.harness/*", f"!/{prefix}.harness/fluxor.json", f"/{prefix}.claude/settings.local.json",
-             *(f"/{prefix}{p}" for p in outside + links)]
+    if split_layout():
+        # card://JAVA-2194: only Fluxor's own state is this machine's; the installed items stay versioned.
+        paths = [f"/{prefix}{_layout[1]}/*", f"/{prefix}{LAYOUT_FILE}", f"/{prefix}.claude/settings.local.json",
+                 *(f"/{prefix}{p}" for p in links)]
+    else:
+        paths = [f"/{prefix}.harness/*", f"!/{prefix}.harness/fluxor.json", f"/{prefix}.claude/settings.local.json",
+                 *(f"/{prefix}{p}" for p in outside + links)]
     block = "\n".join([EXCLUDE_BEGIN, *dict.fromkeys(paths), EXCLUDE_END]) + "\n"
     target = common / "info" / "exclude"
     text = target.read_text(encoding="utf-8") if target.is_file() else ""
@@ -1163,7 +1373,7 @@ def wsl_modes(root: Path, lock: dict) -> None:
     non-executable for WSL's own tools. The lock knows which ones are: WSL itself sets them."""
     where = wsl_share(str(root)) if os.name == "nt" else None
     scripts = sorted(p for p, f in lock.get("files", {}).items()
-                     if isinstance(f, dict) and f.get("executable") and (root / p).is_file())
+                     if isinstance(f, dict) and f.get("executable") and (root / phys(p)).is_file())
     if not where or not scripts:
         return
     try:
@@ -1173,10 +1383,76 @@ def wsl_modes(root: Path, lock: dict) -> None:
         pass
 
 
+# card://JAVA-2748: Windows Python pays a 9P round trip for each stat, open and read of a WSL tree, about 1,800 per
+# up-to-date pull, and each one slows down as WSL gets busier: 7 s on an idle machine, 201 s with the loop testing.
+# Inside the distro the same reads hit ext4 and take milliseconds. The pull also sets +x and writes the git exclude
+# block there, which a Windows pull cannot do.
+WSL_PULL_TIMEOUT = 90
+# Passed into the distro as they are. FLUXOR_CONFIG_DIR is always passed, as a path (/p), so the pull
+# authenticates with this machine's Windows token store, as the in-process pull would.
+WSL_PULL_ENV = ("AUTOLOOP_SLOT", "FLUXOR_SERVER", "FLUXOR_HARNESS_DIR")
+WSL_PULL_COMPLETE = "\x1efluxor-sync: WSL pull completed\n"
+
+
+def windows_pull_required(root: Path) -> bool:
+    # Keep local issuers on their original host. On WSL's default NAT network, loopback points at the distro.
+    # Leave invalid or unsafe state to the ordinary CLI path so it reports the original error.
+    if escapes(root, root / phys(CONFIG)):
+        return True
+    try:
+        host = urllib.parse.urlsplit(server_url(read_config(root))).hostname or ""
+    except (OSError, SyncError, ValueError, AttributeError):
+        return True
+    if host.rstrip(".") == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def wsl_pull(root: Path, argv: list[str], run=subprocess.run, windows: bool | None = None,
+             writer_path: str | None = None) -> int | None:
+    """Runs `fluxor-sync <argv>` inside the WSL distro the project lives in, and returns its exit code. Returns None
+    when the pull must run here to preserve access to a loopback server, when the handoff is disabled,
+    or when WSL cannot run the writer."""
+    windows = os.name == "nt" if windows is None else windows
+    if not windows or os.environ.get("FLUXOR_NO_WSL"):
+        return None
+    where, writer = wsl_share(str(root)), wsl_share(writer_path or os.path.abspath(__file__))
+    if not where or not writer or writer[0].lower() != where[0].lower() or windows_pull_required(root):
+        return None
+    # WSLENV /p needs an absolute path, and the child starts in the project directory.
+    env = dict(os.environ, FLUXOR_CONFIG_DIR=os.path.abspath(config_dir()), FLUXOR_NO_WSL="1", FLUXOR_WSL_CHILD="1")
+    passed = ["FLUXOR_CONFIG_DIR/p", "FLUXOR_NO_WSL", "FLUXOR_WSL_CHILD",
+              *(name for name in WSL_PULL_ENV if env.get(name))]
+    names = {entry.split("/", 1)[0].upper() for entry in passed}
+    existing = [entry for entry in env.get("WSLENV", "").split(":")
+                if entry and entry.split("/", 1)[0].upper() not in names]
+    env["WSLENV"] = ":".join([*existing, *passed])
+    command = ["wsl.exe", "-d", where[0], "--cd", where[1], "--exec", "python3", writer[1], "--root", where[1], *argv]
+    try:
+        done = run(command, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=WSL_PULL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    stderr = done.stderr
+    if done.returncode != 0:
+        # A writer may print status before crashing. Only its entry point can signal a completed failure.
+        marker = WSL_PULL_COMPLETE.encode("utf-8")
+        if not stderr.endswith(marker):
+            return None
+        stderr = stderr[:-len(marker)]
+    sys.stdout.write(done.stdout.decode("utf-8", errors="replace"))
+    sys.stdout.flush()
+    sys.stderr.write(stderr.decode("utf-8", errors="replace"))
+    return done.returncode
+
+
 def keep_machine_copy(root: Path) -> None:
     """This machine's copy of the writer, which the session start runs where the project has none
     yet: a fresh clone or worktree of an enrolled machine pulls at its first session (card://JAVA-2010)."""
-    writer = root / WRITER
+    writer = root / phys(WRITER)
     source = writer if writer.is_file() and not escapes(root, writer) else Path(__file__).resolve()
     data = disk_bytes(source)
     target = config_dir() / "bin" / "fluxor-sync.py"
@@ -1193,13 +1469,13 @@ def render_block(root: Path, lock: dict, hide: set[str], report: Report) -> None
     block = effective_block(entry["block"], hide)
     if local_storage(root):
         # card://JAVA-2010: the committed block stays the same on every machine; the list moves here.
-        listing = root / AGENTS_LIST
+        listing = root / phys(AGENTS_LIST)
         if escapes(root, listing):
             report.refuse(AGENTS_LIST)
         elif not listing.is_file() or disk_bytes(listing).decode("utf-8") != agents_list(block):
             write_atomic(listing, agents_list(block).encode("utf-8"))
             report.written += 1
-        block = STABLE_BLOCK
+        block = STABLE_BLOCK.replace(AGENTS_LIST, phys(AGENTS_LIST))
     target = root / "AGENTS.md"
     if escapes(root, target):
         report.refuse("AGENTS.md")
@@ -1215,12 +1491,12 @@ def render_block(root: Path, lock: dict, hide: set[str], report: Report) -> None
     entry["sha256"] = sha256_bytes(block.encode("utf-8"))
 
 
-def reconcile(root: Path, lock: dict, report: Report) -> dict[str, dict]:
+def reconcile(root: Path, lock: dict, report: Report, inherited: dict[str, str] | None = None) -> dict[str, dict]:
     """Wire exactly the approved hooks whose manifest on disk still has the approved hash and whose
     scripts still have the manifest's, and keep the fallback of every other one in the block. Returns
     the wired hooks."""
     installed = installed_hooks(root, lock)
-    approved = {a.get("key"): a.get("sha256") for a in lock.get("approvedHooks", []) if isinstance(a, dict)}
+    approved = {**(inherited or {}), **pack_approvals(lock)}
     wired = {}
     for key, (_, sha, manifest) in installed.items():
         # A hook no client can run stays unwired, so its fallback keeps standing in for it.
@@ -1273,11 +1549,13 @@ def always_directives(root: Path) -> list[str]:
         return []
     block = managed_block(disk_bytes(agents).decode("utf-8")) if agents.is_file() else None
     imports = [line[1:].strip() for line in (block or "").splitlines() if line.startswith("@")]
-    listing = root / AGENTS_LIST
-    if imports == [AGENTS_LIST] and listing.is_file() and not escapes(root, listing):
+    listing = root / phys(AGENTS_LIST)
+    if imports == [phys(AGENTS_LIST)] and listing.is_file() and not escapes(root, listing):
         # card://JAVA-2010: this machine's list, its imports relative to `.harness/`.
         text = disk_bytes(listing).decode("utf-8")
-        return [".harness/" + line[1:].strip() for line in text.splitlines() if line.startswith("@")]
+        base = os.path.relpath(_layout[0], _layout[1]).replace(os.sep, "/")
+        return [phys(".harness/") .rstrip("/") + "/" + line[1:].strip()[(len(base) + 1 if base != "." else 0):]
+                for line in text.splitlines() if line.startswith("@")]
     return imports
 
 
@@ -1311,12 +1589,12 @@ def pack_of(rel: str) -> str | None:
 
 
 def pack_lock_path(root: Path, pack_id: str) -> Path:
-    return root / PACKS / pack_id / PACK_LOCK
+    return root / phys(PACKS) / pack_id / PACK_LOCK
 
 
 def synced_packs(root: Path) -> dict[str, dict]:
     """pack id -> lock, for every pack a pull wrote here."""
-    folder = root / PACKS
+    folder = root / phys(PACKS)
     packs = {}
     if folder.is_dir():
         for path in sorted(folder.iterdir()):
@@ -1375,7 +1653,7 @@ def write_pack(root: Path, pack_id: str, files: list[dict], lock: dict, blobs: B
     document = {"schemaVersion": 1, "source": {"kind": "fluxor", "pack": pack_id}, "files": written}
     if approvals:
         document["approvedHooks"] = approvals
-    for path, data in ((root / PACKS / pack_id / PACK_IGNORE, PACK_IGNORE_TEXT),
+    for path, data in ((root / phys(PACKS) / pack_id / PACK_IGNORE, PACK_IGNORE_TEXT),
                        (pack_lock_path(root, pack_id), dump_json(document))):
         if escapes(root, path):
             report.refuse(path.relative_to(root).as_posix())
@@ -1399,13 +1677,13 @@ def drop_pack(root: Path, pack_id: str, lock: dict, force: bool, report: Report)
             target.unlink()
             report.removed += 1
             prune_empty(target, root)
-    for lock_file in (pack_lock_path(root, pack_id), root / PACKS / pack_id / PACK_IGNORE):
+    for lock_file in (pack_lock_path(root, pack_id), root / phys(PACKS) / pack_id / PACK_IGNORE):
         if escapes(root, lock_file):
             report.refuse(lock_file.relative_to(root).as_posix())
         elif lock_file.is_file():
             lock_file.unlink()
             prune_empty(lock_file, root)
-    folder = root / PACKS / pack_id
+    folder = root / phys(PACKS) / pack_id
     if (folder / "private").exists():
         report.kept.append(f"pack {pack_id} is no longer in Fluxor; its private/ folder (the verbatim answers) is "
                            f"left here: `render_pack.py erase {pack_id} --yes` (ceet-core) erases the pack")
@@ -1422,7 +1700,7 @@ def print_packs(root: Path) -> None:
     """Each synced pack's always-on core, for the session's context: never an `AGENTS.md` line."""
     for pack_id, lock in synced_packs(root).items():
         rel = f"{PACKS}/{pack_id}/core.md"
-        path = root / rel
+        path = root / phys(rel)
         if rel in lock.get("files", {}) and escapes(root, path):
             skipped(rel)
         elif rel in lock.get("files", {}) and path.is_file():
@@ -1480,7 +1758,7 @@ def pack_hook(root: Path, event: str) -> int:
     for pack_id, manifest in approved_pack_hooks(root):
         if manifest.get("event") != event:
             continue
-        argv = pack_command(root / PACKS / pack_id, manifest)
+        argv = pack_command(root / phys(PACKS) / pack_id, manifest)
         if argv is None:
             print(f"fluxor-sync: skipped {pack_id}:{manifest['key']}: its script is not the approved one",
                   file=sys.stderr)
@@ -1501,7 +1779,7 @@ def pack_hook(root: Path, event: str) -> int:
 def pack_upload(root: Path, pack_id: str) -> list[dict]:
     """The files `pack publish` sends: what pack.json lists, each still as rendered, plus pack.json
     and the root .gitignore. Never `private/`."""
-    folder = root / PACKS / pack_id
+    folder = root / phys(PACKS) / pack_id
     if escapes(root, folder):
         raise SyncError(f"{PACKS}/{pack_id} {OUTSIDE}; nothing was sent")
     shared(folder, "pack.json")
@@ -1586,7 +1864,7 @@ def pull(root: Path, force: bool = False, directives: bool = False, packs: bool 
         raise SyncError(f"{CONFIG} names no project: run `fluxor-sync init` first")
     server = server_url(config)
     token = token_for(server)
-    lock = read_lock(root / LOCK)
+    lock = read_lock(root / phys(LOCK))
     source = lock.get("source", {})
     # card://JAVA-2010: the first pull of a fresh clone or worktree runs after the client read
     # AGENTS.md, so it prints the always-read rules for that first session itself.
@@ -1595,16 +1873,27 @@ def pull(root: Path, force: bool = False, directives: bool = False, packs: bool 
     snapshot = fetch_snapshot(server, token, project_id, etag)
     if snapshot is None:
         report = Report()
+        missing = []
         for rel, why in edited_files(root, lock) + pack_edits(root):
-            if why != "deleted":
+            if why == "deleted":
+                missing.append(rel)
+            else:
                 report.keep(rel, why)
         # Every session start lands here while Fluxor is quiet, so a hook script edited since the last
         # change is unwired here too (card://JAVA-670). Unchanged, it writes nothing.
         before = json.dumps(lock, sort_keys=True)
-        reconcile(root, lock, report)
+        inherited, why = inherited_approvals(root, project_id)
+        if why:
+            report.kept.append(why)
+        reconcile(root, lock, report, inherited)
         if json.dumps(lock, sort_keys=True) != before:
-            write_atomic(root / LOCK, dump_json(lock).encode("utf-8"))
-        print(f"fluxor-sync: up to date (revision {source.get('revision')})")
+            write_atomic(root / phys(LOCK), dump_json(lock).encode("utf-8"))
+        if missing:
+            say(f"fluxor-sync: {len(missing)} missing local file(s) at revision {source.get('revision')}: "
+                + ", ".join(missing[:5]) + (", ..." if len(missing) > 5 else "")
+                + ". Check local edits before restoring files with pull --force.")
+        else:
+            say(f"fluxor-sync: up to date (revision {source.get('revision')})")
     else:
         blobs = Blobs(server, token)
         # Packs are locked apart, in their own folders: the harness lock may be committed.
@@ -1612,6 +1901,7 @@ def pull(root: Path, force: bool = False, directives: bool = False, packs: bool 
         snapshot = dict(snapshot, files=[f for f in snapshot["files"] if not pack_of(f["path"])])
         # An approval holds only for the hash it was given to: a new one waits for consent again.
         before, incoming = installed_hooks(root, lock), snapshot_hooks(snapshot)
+        inherited, why = inherited_approvals(root, project_id)
         approvals, changed = [], []
         for approval in lock.get("approvedHooks", []):
             key = approval.get("key") if isinstance(approval, dict) else None
@@ -1619,9 +1909,11 @@ def pull(root: Path, force: bool = False, directives: bool = False, packs: bool 
                 approvals.append(approval)
             elif key in incoming:
                 changed.append(key)
-        hide = fallback_lines({k: incoming[k][2] for k in (a["key"] for a in approvals)
-                               if hook_clients(incoming[k][2])})
-        writer = root / WRITER
+        # An inherited approval hides and wires like an own one, but is never written to this lock.
+        trusted = {**inherited, **{a["key"]: a["sha256"] for a in approvals}}
+        hide = fallback_lines({k: incoming[k][2] for k in trusted
+                               if k in incoming and incoming[k][1] == trusted[k] and hook_clients(incoming[k][2])})
+        writer = root / phys(WRITER)
         writer_before = sha256_bytes(disk_bytes(writer)) if writer.is_file() and not escapes(root, writer) else None
         files, report = apply(root, snapshot, lock, blobs, force, hide)
         apply_packs(root, pack_files, blobs, force, report)
@@ -1631,8 +1923,10 @@ def pull(root: Path, force: bool = False, directives: bool = False, packs: bool 
             updated["approvedHooks"] = approvals
         if lock.get("hookWiring"):
             updated["hookWiring"] = lock["hookWiring"]
-        reconcile(root, updated, report)
-        write_atomic(root / LOCK, dump_json(updated).encode("utf-8"))
+        if why:
+            report.kept.append(why)
+        reconcile(root, updated, report, inherited)
+        write_atomic(root / phys(LOCK), dump_json(updated).encode("utf-8"))
         if report.written:
             wsl_modes(root, updated)
         print(f"fluxor-sync: revision {snapshot['revision']}: {report.written} file(s) written, "
@@ -1650,10 +1944,10 @@ def pull(root: Path, force: bool = False, directives: bool = False, packs: bool 
         if pending:
             report.kept.append(f"hook(s) waiting for the user's consent: {', '.join(pending)} "
                                "(`fluxor-sync approve` lists what to ask)")
-    exclude_local(root, read_lock(root / LOCK), report)
+    exclude_local(root, read_lock(root / phys(LOCK)), report)
     keep_machine_copy(root)
     for line in report.kept:
-        print(f"fluxor-sync: {line}")
+        say(f"fluxor-sync: {line}")
     if directives or fresh:
         print_directives(root)
     if directives or packs:
@@ -1766,7 +2060,7 @@ def select(root: Path, put: list[str], remove: list[str]) -> int:
 
 def init(root: Path, code: str, project_id: str, server: str | None, run_pull: bool = True,
          storage: str | None = None) -> int:
-    if (root / ".harness" / "harness.json").is_file():
+    if (root / phys(".harness/harness.json")).is_file():
         raise SyncError("this harness is installed from a local catalog (.harness/harness.json, "
                         "`marketplace.py install`); fluxor-sync manages one Fluxor serves, so it won't take over")
     project_id = checked_project(project_id)
@@ -1786,7 +2080,8 @@ def init(root: Path, code: str, project_id: str, server: str | None, run_pull: b
     if storage:
         # card://JAVA-2010: `local` keeps the pulled harness out of git; `repository` commits it.
         config["storage"] = storage
-    write_atomic(root / CONFIG, dump_json(config).encode("utf-8"))
+    record_layout(root)
+    write_atomic(root / phys(CONFIG), dump_json(config).encode("utf-8"))
     install_self(root)
     print(f"fluxor-sync: enrolled as {enrolled.get('name')} on {base}; the token is in {token_store()}")
     if replaced:
@@ -1795,29 +2090,36 @@ def init(root: Path, code: str, project_id: str, server: str | None, run_pull: b
     return pull(root, announce=False) if run_pull else 0
 
 
+def record_layout(root: Path) -> None:
+    """`init` run with $FLUXOR_HARNESS_DIR writes the pointer file, so later detection (an agent's
+    included) is file-based. An existing file is the project's choice and stays."""
+    if os.environ.get("FLUXOR_HARNESS_DIR") and not (root / LAYOUT_FILE).exists():
+        write_atomic(root / LAYOUT_FILE, dump_json({"harnessDir": _layout[0]}).encode("utf-8"))
+
+
 def install_self(root: Path) -> None:
     """Put this file at `.harness/bin/fluxor-sync.py`, where each client's session start runs it, and
     lock it, so the first pull replaces it with the snapshot's copy instead of reporting a conflict."""
     me = Path(__file__).resolve()
-    target = root / WRITER
+    target = root / phys(WRITER)
     if escapes(root, target):
         raise SyncError(f"{WRITER} {OUTSIDE}: the session start would run a file from outside the project. "
                         "Make it a file of this project (or remove it) and run init again")
     data = disk_bytes(me)
     if not (target.is_file() and target.resolve() == me):
         write_atomic(target, data, True)
-    lock = read_lock(root / LOCK)
+    lock = read_lock(root / phys(LOCK))
     if lock.get("source", {}).get("kind") != "fluxor":
         lock = {"schemaVersion": 1, "atoms": {}, "files": {}, "source": {"kind": "fluxor"}}
     lock["files"].setdefault(WRITER, {"sha256": sha256_bytes(data), "executable": True, "atom": None,
                                       "mode": "file"})
-    write_atomic(root / LOCK, dump_json(lock).encode("utf-8"))
+    write_atomic(root / phys(LOCK), dump_json(lock).encode("utf-8"))
     keep_machine_copy(root)
 
 
 def status(root: Path, offline: bool = False) -> int:
     config = read_config(root)
-    lock = read_lock(root / LOCK)
+    lock = read_lock(root / phys(LOCK))
     source = lock.get("source", {})
     if config.get("declined"):
         print("project: declined (`fluxor-sync init` sets it up)")
@@ -1832,7 +2134,11 @@ def status(root: Path, offline: bool = False) -> int:
     print(f"installed: revision {source.get('revision', '-')}, {len(lock.get('files', {}))} file(s)")
     for rel, why in edited_files(root, lock) if source.get("kind") == "fluxor" else []:
         print(f"edited locally: {rel} ({why})")
-    approved = {a.get("key"): a.get("sha256") for a in lock.get("approvedHooks", []) if isinstance(a, dict)}
+    own = pack_approvals(lock)
+    inherited, why = inherited_approvals(root, config.get("projectId") or "")
+    if why:
+        print(why)
+    approved = {**inherited, **own}
     for key, (_, sha, manifest) in installed_hooks(root, lock).items():
         edited = edited_scripts(root, manifest)
         if approved.get(key) != sha:
@@ -1840,7 +2146,8 @@ def status(root: Path, offline: bool = False) -> int:
         elif edited:
             print(script_edited(key, edited))
         else:
-            print(f"hook {key}: approved and wired")
+            from_main = f" (inherited from {git_dirs(root)[0].parent})" if own.get(key) != sha else ""
+            print(f"hook {key}: approved and wired{from_main}")
     for pack_id, pack_lock in synced_packs(root).items():
         print(f"pack {pack_id}: {len(managed(pack_lock))} file(s) from Fluxor")
         for rel, why in edited_files(root, {"files": managed(pack_lock)}):
@@ -1857,13 +2164,13 @@ def status(root: Path, offline: bool = False) -> int:
 
 
 def decline(root: Path) -> int:
-    write_atomic(root / CONFIG, dump_json({"declined": True}).encode("utf-8"))
+    write_atomic(root / phys(CONFIG), dump_json({"declined": True}).encode("utf-8"))
     print(f"fluxor-sync: declined; {CONFIG} records it, and `fluxor-sync init` sets the project up")
     return 0
 
 
 def fluxor_lock(root: Path) -> dict:
-    lock = read_lock(root / LOCK)
+    lock = read_lock(root / phys(LOCK))
     if lock.get("source", {}).get("kind") != "fluxor":
         raise SyncError("this project has no harness from Fluxor: run `fluxor-sync init` first")
     return lock
@@ -1924,7 +2231,7 @@ def approve(root: Path, keys: list[str], every: bool, consented: bool) -> int:
         write_atomic(pack_lock_path(root, pack_id), dump_json(locks[pack_id]).encode("utf-8"))
     report = Report()
     wired = reconcile(root, lock, report)
-    write_atomic(root / LOCK, dump_json(lock).encode("utf-8"))
+    write_atomic(root / phys(LOCK), dump_json(lock).encode("utf-8"))
     for key in chosen:
         manifest = hooks[key][2]
         if hooks[key][0] is None and hook_clients(manifest) and key not in wired:
@@ -1947,6 +2254,10 @@ def revoke(root: Path, keys: list[str]) -> int:
     unknown = [k for k, owner in owners.items()
                if owner not in locks or hook_key(k) not in pack_approvals(locks[owner])]
     if unknown:
+        inherited = inherited_approvals(root, read_config(root).get("projectId") or "")[0]
+        if any(k in inherited for k in unknown):
+            raise SyncError(f"{', '.join(unknown)} is approved in the checkout this worktree inherits from: "
+                            "revoke it there")
         raise SyncError(f"no approved hook {', '.join(unknown)}")
     for owner in set(owners.values()):
         target = locks[owner]
@@ -1959,7 +2270,7 @@ def revoke(root: Path, keys: list[str]) -> int:
             write_atomic(pack_lock_path(root, owner), dump_json(target).encode("utf-8"))
     report = Report()
     reconcile(root, lock, report)
-    write_atomic(root / LOCK, dump_json(lock).encode("utf-8"))
+    write_atomic(root / phys(LOCK), dump_json(lock).encode("utf-8"))
     print(f"fluxor-sync: revoked {', '.join(keys)}: unwired (a catalog hook's fallback is read instead)")
     for line in report.kept:
         print(f"fluxor-sync: {line}")
@@ -1989,7 +2300,7 @@ def git_bash() -> str | None:
 def statusline(root: Path) -> int:
     """Claude Code's status line when ours wraps the user's (or several of ours share it): every one
     of ours gets the session's JSON in the background, and the one drawn is the user's."""
-    record = read_lock(root / LOCK).get("hookWiring", {}).get("claude", {}).get(STATUS_LINE) or {}
+    record = read_lock(root / phys(LOCK)).get("hookWiring", {}).get("claude", {}).get(STATUS_LINE) or {}
     data = sys.stdin.buffer.read()
     ours = [c for c in record.get("commands", []) if isinstance(c, str)]
     wrapped = record.get("wrapped") if isinstance(record.get("wrapped"), dict) else {}
@@ -2019,6 +2330,15 @@ def statusline(root: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global _FOLDERS
+    _FOLDERS = {}
+    try:
+        return run(argv)
+    finally:
+        _FOLDERS = None
+
+
+def run(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
@@ -2067,12 +2387,27 @@ def main(argv: list[str] | None = None) -> int:
     p = commands.add_parser("select", help="add and remove items of this project's harness, in one revision")
     p.add_argument("--put", nargs="*", default=[], metavar="KEY[@VERSION]")
     p.add_argument("--remove", nargs="*", default=[], metavar="KEY")
+    for name in ("setup", "doctor"):
+        commands.add_parser(name, help="the Local editions' installer and health check (javadaba-local.pyz)")
     p = commands.add_parser("pack-hook", help="run the approved pack hooks for an event (internal)")
     p.add_argument("event", choices=sorted(EVENTS["claude"]))
     args = parser.parse_args(argv)
     if args.command == "approve" and bool(args.all) == bool(args.keys):
         parser.error("approve takes --all or hook keys, not both" if args.all else "approve takes --all or hook keys")
     root = project_root(args.root)
+    if args.command in ("setup", "doctor"):  # card://JAVA-2148: the logic lives in javadaba-local.pyz
+        tool = os.environ.get("JAVADABA_LOCAL_PYZ") or read_config(root).get("localTool") or ""
+        if not Path(tool).is_file():
+            print("fluxor-sync: javadaba-local.pyz is not here. Fetch it from the Local edition's latest release "
+                  "(see its README), then set JAVADABA_LOCAL_PYZ to it.", file=sys.stderr)
+            return 1
+        return subprocess.call([sys.executable, tool, args.command, "--repo", str(root)])
+    if args.command == "pull":
+        flags = [flag for flag, on in (("--force", args.force), ("--print-directives", args.print_directives),
+                                       ("--print-packs", args.print_packs)) if on]
+        handed = wsl_pull(root, ["pull", *flags])
+        if handed is not None:
+            return handed
     try:
         check_state(root)
         if args.command == "init":
@@ -2107,4 +2442,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    exit_code = main()
+    if exit_code and os.environ.get("FLUXOR_WSL_CHILD") == "1":
+        sys.stderr.write(WSL_PULL_COMPLETE)
+    sys.exit(exit_code)

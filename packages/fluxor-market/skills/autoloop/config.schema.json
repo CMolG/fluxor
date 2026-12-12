@@ -11,6 +11,11 @@
     }
   },
   "properties": {
+    "envCheckMinutes": {
+      "description": "Positive minutes between preflight checks, including fractions. Default: 10.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
     "slots": {
       "description": "Slots when `/autoloop` names none. Default: 2.",
       "type": "integer",
@@ -56,10 +61,17 @@
       "type": "string",
       "minLength": 1
     },
+    "metrics": {
+      "description": "The `metrics` command's tracker adapter. Default: the backlog skill's scripts/<provider>-metrics.mjs.",
+      "type": "object",
+      "properties": {
+        "adapter": { "description": "Path of the adapter module from the project root.", "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "setup": {
-      "description": "Shell command run once in a new worktree before its first session, e.g. installing dependencies. Default: none.",
-      "type": "string",
-      "minLength": 1
+      "description": "Shell command run once in a new worktree before its first session, e.g. installing dependencies. Default: detected from the project's lockfile (pnpm, npm, yarn or bun), none without one; an empty string turns it off.",
+      "type": "string"
     },
     "prompt": {
       "description": "Project notes appended to the worker prompt: a path from the project root. Default: none.",
@@ -78,8 +90,121 @@
         "type": "string"
       }
     },
+    "heavyRun": {
+      "description": "The machine-wide heavy-run lease: while a heavy test run holds it, the other slots are paused.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "description": "False ignores the lease. Default: true." },
+        "pause": { "enum": ["always", "on-saturation"], "description": "Default: always." },
+        "ttlSeconds": { "type": "integer", "minimum": 10, "description": "A lease not renewed within this is dead. Default: 120." },
+        "safePointSeconds": { "type": "integer", "minimum": 0, "description": "How long a busy slot at an unsafe git point is waited for. Default: 120." },
+        "grantWaitSeconds": { "type": "integer", "minimum": 0, "description": "How long the holder waits for the grant before starting anyway. Default: safePointSeconds plus two polls." },
+        "saturation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpuPercent": { "type": "number" },
+            "freeMemoryGb": { "type": "number" },
+            "samples": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "divert": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["phases"],
+          "properties": { "phases": { "type": "array", "items": { "enum": ["review", "ready", "todo", "refine"] }, "uniqueItems": true, "description": "Phases a slot with nothing to resume keeps working while another slot holds the lease: tracker-only work, never a build or a test. Default: none (every other slot pauses)." } }
+        },
+        "onPause": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "properties": { "command": { "type": "string", "description": "Run after a slot is paused, and once per slot on a stop or standby, with AUTOLOOP_SLOT and AUTOLOOP_WORKTREE." } }
+        }
+      }
+    },
+    "lanes": {
+      "description": "Each slot's phases, filled in order: a `build` lane takes ready and todo, a `review` lane takes review and refine, `all` the backlog's order; a lane may name its own phases. `start` with no slot count runs their sum; `--lanes` replaces them and `--lanes none` or `--phases` turns them off. Default: none (every slot takes the loop's phases).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "slots"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "slots": { "type": "integer", "minimum": 1 },
+          "phases": { "type": "array", "items": { "enum": ["review", "ready", "todo", "refine"] }, "uniqueItems": true }
+        }
+      }
+    },
+    "profiles": {
+      "description": "Two lane layouts the supervisor switches between from its own slots: the first (unblocking) until `profileSwitch.idleSlots` of its non-building slots are parked with nothing to take, then the second (implementing) until every non-building slot of it has been at work for `profileSwitch.busyMinutes`. `start` with no slot count, lanes or phases runs them. Default: none.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "lanes"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "lanes": { "$ref": "#/properties/lanes" }
+        }
+      }
+    },
+    "profileSwitch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "idleSlots": { "type": "integer", "minimum": 1, "description": "Parked non-building slots that end the unblocking profile. Default: 2." },
+        "busyMinutes": { "type": "integer", "minimum": 1, "description": "Minutes every non-building slot of the implementing profile is at work before the unblocking one comes back. Default: 30." }
+      }
+    },
+    "runQueue": {
+      "description": "The machine-wide run queue: in a slot, a build or a test (`queue run`, and the project's own wrappers) holds one of `size` tokens while it runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "description": "False runs every command at once. Default: true." },
+        "size": { "type": "integer", "minimum": 1, "description": "Builds or tests at once on this machine. Default: 1." },
+        "ttlSeconds": { "type": "integer", "minimum": 10, "description": "A token not renewed within this is a dead holder's. Default: 120." },
+        "minFreeGb": { "type": "number", "minimum": 0, "description": "Available host memory in GiB a run needs to keep a token and start. Default: 0." },
+        "waitLogSeconds": { "type": "integer", "minimum": 0, "description": "How often a waiting run says what it waits on. Default: 300." },
+        "cpus": {
+          "description": "The CPUs every held run shares, pinned with taskset on Linux: a core count, or a percentage of the cores such as \"50%\". Unset, 0 or the whole machine: no cap.",
+          "type": ["integer", "string", "null"],
+          "minimum": 0,
+          "pattern": "^\\d{1,3}%$"
+        }
+      }
+    },
+    "admission": {
+      "description": "Memory admission: the supervisor starts no session while free memory is under the floor.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minFreeGb": { "type": "number", "minimum": 0, "description": "Available host memory in GiB any session needs to start. Default: 0." },
+        "buildFreeGb": { "type": "number", "minimum": 0, "description": "Available host memory in GiB a slot that builds needs to start. Default: 0." }
+      }
+    },
+    "onIdle": {
+      "description": "A command the supervisor starts, detached, when every slot is parked and no heavy-run lease is live; any launch, lease or stop kills it. Default: none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": { "type": "string", "description": "Run through a shell from the supervisor's directory, with AUTOLOOP_STATE_DIR." },
+        "cooldownMinutes": { "type": "integer", "minimum": 1, "description": "Minutes between two starts. Default: 60." }
+      }
+    },
     "idleMinutes": {
       "description": "Minutes without a transcript write before a session is recycled as dead. Default: 30.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "endedTurnSeconds": {
+      "description": "Seconds without a transcript write before a session whose turn ended with no marker and no background task still running is recycled. Default: 180.",
       "type": "integer",
       "minimum": 1
     },
@@ -123,6 +248,11 @@
       "type": "string",
       "minLength": 1
     },
+    "syncOwned": {
+      "description": "Tracked paths the harness sync rewrites in every worktree. `done` and `idle` ignore their changes, which are this machine's state and never a card's work. Default: [\".codex/hooks.json\"].",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "idleMarker": {
       "description": "What `idle` writes in the worktree when a worker finds no card to claim. Default: .claude/autoloop.idle.",
       "type": "string",
@@ -133,8 +263,8 @@
       "type": "integer",
       "minimum": 1
     },
-    "claude": {
-      "description": "How a worker is launched; `--bg` and its name are added. Default: claude --dangerously-skip-permissions.",
+    "codex": {
+      "description": "How a Codex worker (provider `codex`) and a local-model worker (provider `local`) are launched: `codex exec --json` as a child process. Codex starts only at the `write` tier and takes the efforts low, medium and high.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -147,6 +277,40 @@
           "items": {
             "type": "string"
           }
+        },
+        "local": {
+          "description": "Extra arguments for provider `local`, which reaches a local model through the same CLI (for example --oss).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "claude": {
+      "description": "How a worker is launched. Default: a child process (claude -p) with claude --dangerously-skip-permissions, so its start context is read from the cache; `background` true launches it as a `--bg` session instead.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "background": {
+          "description": "Launch each session as a `--bg` background session (the rollback). Default false: a child process.",
+          "type": "boolean"
         }
       }
     },
@@ -185,7 +349,9 @@
       "description": "With 2 or more slots, the supervisor runs this command itself (no session, no model) on behalf of the lowest slot, to summon the person to what waits on them. Default: none, so no liaison.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["command"],
+      "required": [
+        "command"
+      ],
       "properties": {
         "command": {
           "description": "A shell line run from the project root with AUTOLOOP_MACHINE set to the liaison slot's machine. It prints ONE JSON line, {\"pending\": <integer>, \"open\": <http(s) URL or null>, \"summary\": <string>}; a URL is opened in the person's default browser.",
@@ -199,14 +365,41 @@
         }
       }
     },
+    "baseline": {
+      "type": "object",
+      "description": "The control branch baseline: the command the supervisor runs itself, once per new target, to record where the branch forked.",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": { "type": "string", "description": "Shell command run from the project root with AUTOLOOP_TARGET; prints one JSON line." },
+        "closeCommand": { "type": "string", "description": "Shell command run once when a control branch's pull request merged, with AUTOLOOP_SPENT_BRANCH and AUTOLOOP_MERGE_COMMIT: it records the merge. Never blocks the loop." }
+      }
+    },
     "remoteSwitch": {
       "description": "The tracker's Start/Stop switch: the supervisor itself (no session, no model) runs this command on a clock, saying whether the loop runs or stands by, and applies the order it prints back. Default: none, so the loop answers only to start and stop on this machine.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["command"],
+      "required": [
+        "command"
+      ],
       "properties": {
         "command": {
           "description": "A shell line run from the project root with AUTOLOOP_STATE (running or idle), AUTOLOOP_MACHINE, AUTOLOOP_SLOTS and AUTOLOOP_TARGET set. It prints ONE JSON line, {\"command\": \"start\" | \"stop\" | null}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sweepCommand": {
+          "description": "The Run sweep button's runner: the systema sweep the supervisor runs when the tracker's order carries a sweep request. The supervisor runs `autoloop.mjs sweep-run --branch <branch> --request <id>`, which holds a run-queue token, fetches `origin/<branch>` into a persistent sweep worktree, runs `setup`, then this line with ` --branch <branch> --tip <sha> --json` appended. The beat then sends accepts `systema.sweep` and reports the run's start and failure. Default: none, so the tracker answers that nobody is online.",
+          "type": "string",
+          "minLength": 1
+        },
+        "sweepTimeoutMinutes": {
+          "description": "The limit of a requested sweep, token wait included: past it the sweep is reported failed naming this key. The runner retains the token and checkout until its workload has stopped. 1 or more, clamped to 55 at run time (the schema validator has no maximum; the server fails a RUNNING request at 60). Default: 50.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "sweepWorktree": {
+          "description": "The worktree a requested sweep runs in. Default: `<worktreeRoot>/<worktreePrefix>sweep`.",
           "type": "string",
           "minLength": 1
         },
@@ -217,14 +410,155 @@
         }
       }
     },
+    "launchableProviders": {
+      "description": "The providers this machine's loop launches a session on. A card whose cell names another provider is never started or relaunched here: the supervisor asks for the next card with it excluded, and a session that holds it releases it. Default: [\"claude-code\"].",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1
+    },
+    "contextEconomy": {
+      "description": "Prepare a scoped skill index, phase-specific worker protocol, optional context renewal and original evidence receipts for each selected card. Client options apply only to this worker process.",
+      "type": ["boolean", "object"],
+      "additionalProperties": false,
+      "properties": {
+        "delivery": {
+          "description": "On an assigned single-card Codex run, let compatible hooks load scoped rules and suggested mods on demand. The selected role, workflow and mandatory controls stay in force.",
+          "type": "boolean",
+          "default": false
+        },
+        "omitDescriptions": { "type": "boolean" },
+        "maxContextTokens": { "type": "integer", "minimum": 1 },
+        "claudeBudget": { "type": "integer", "minimum": 1 },
+        "authorWindow": {
+          "description": "Use a single Codex author for an eligible card's plan and implementation. A fresh reviewer owns approval.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fromModel", "model", "handoffCommand"],
+          "properties": {
+            "fromModel": { "type": "string", "minLength": 1 },
+            "model": { "type": "string", "minLength": 1 },
+            "handoffCommand": { "type": "string", "minLength": 1 },
+            "historyTokens": { "description": "Soft Codex history budget after the fixed prefix, only for a session admitted to plan and build together.", "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "promptBlocks": {
+      "description": "Starts each session in cache order: the rendered protocol, the run's role (its definition from `rolesDir`) and the unit's epic context pack (from `unitContext`) go to an appended system prompt, which the CLI caches with its own and which changes only when the slot's role or epic does; the checkpoint and this session's values go to the user message. The Claude Code child launcher also moves the per-machine sections out of the system prompt. Each flag is used only when the installed CLI lists it in its --help. Default: false, the rendered prompt as one byte-identical user message, which a prompt cache reads whole (SKILL.md has the measurement).",
+      "type": "boolean"
+    },
+    "rolesDir": {
+      "description": "Where the role definitions are, relative to a slot's worktree, for `promptBlocks`. Default: .harness/market/roles.",
+      "type": "string",
+      "minLength": 1
+    },
+    "unitContext": {
+      "description": "For `promptBlocks`: a shell line run with AUTOLOOP_CARD set to the picked unit and AUTOLOOP_MACHINE; it prints ONE JSON line {\"epic\", \"pack\", \"checkpoint\": {key, title, status, description, actionPlan}}. On Officium: `node .harness/skills/backlog/scripts/officium-unit-context.mjs`. Default: none, no pack and no checkpoint block.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "microSweep": {
+      "description": "Micro-sweeps: a session of one of `roles` (default core-implementer) sweeping an epic closes itself at a checkpoint boundary once it completed `checkpoints` checkpoints (default 3), or once its context grew `tokens` tokens (default 60000) with at least one built; the officium-micro-sweep hook writes the relaunch marker for the same run (reason micro-sweep) and stops the turn, and the supervisor relaunches on the same claim with a fresh context. Default: none (a sweep runs to its end).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "checkpoints": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 1000
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
+        }
+      }
+    },
+    "routingOverrides": {
+      "description": "When the tracker routes a run (its `pickRun` line carries `routing`) to a model this machine cannot run, the supervisor discovers what the machine can run (launchable providers, providers with a key present by name, local Ollama, LM Studio and vLLM models) and runs `command` with AUTOLOOP_INVENTORY (that inventory as JSON); it prints the overrides JSON, cached in the state dir by (lockfile matrix hash, inventory hash) and asked again only when either changes. The run then starts on the override and says `override: true`; a cell the machine cannot serve starts nothing. `measure`: time one short Ollama generation per local model. On Officium: `node .harness/skills/backlog/scripts/officium-routing-overrides.mjs`. Default: none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "measure": {
+          "type": "boolean"
+        }
+      }
+    },
+    "workerFiles": {
+      "description": "Relative paths in the harness that must match the controller before a worker can launch. Missing, linked or differing files disable the slot until the next start. Empty by default.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "usageRecovery": {
+      "description": "How a missed Stop or a Codex session ending still reports cumulative usage: the supervisor runs `command --transcript <path> --session <id>` from the project root, with AUTOLOOP_MACHINE, OFFICIUM_MACHINE and AUTOLOOP_SLOT set, from the transcript the session left. The tracker keeps the report that covers more of the session, so a repeat is harmless. On Officium: `node .harness/skills/backlog/scripts/officium-usage.mjs`. Default: none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "pickRun": {
       "description": "The run a slot's next session starts on: before each launch the supervisor itself (no session, no model) runs this command and starts the session on the model and effort it prints, so no session is spent only on relaunching itself onto its card's model. A slot that a relaunch restarted keeps the run its card asked for. Default: none, so a session starts on the run its slot had.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["command"],
+      "required": [
+        "command"
+      ],
       "properties": {
         "command": {
           "description": "A shell line run from the project root with AUTOLOOP_MACHINE set to the slot's machine. It prints ONE JSON line, {\"model\": <string> | null, \"effort\": \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | null}; anything else, or a failure, keeps the slot's run.",
+          "type": "string",
+          "minLength": 1
+        },
+        "readinessCommand": {
+          "description": "A read-only check for AUTOLOOP_CARD, returning ready (true, false or null), phase and status. Rechecked before each launch, including a relaunch. Required for start --cards.",
+          "type": "string", "minLength": 1
+        },
+        "releaseCommand": {
+          "description": "A shell line the supervisor runs, with the unit's key appended and AUTOLOOP_MACHINE and AUTOLOOP_CARD set, when the launch of a session it picked a unit for fails: it puts down the lease `command` took, so the unit is not held for its TTL with no session on it. On Officium: `node .harness/skills/backlog/scripts/officium-claim.mjs release`. Default: none.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "finalReply": {
+      "description": "The final-reply poster, for a provider whose launcher carries `postsFinalReply: true` (its role leaves the final reply in a file, not in a tool call). The supervisor itself (no session, no model) runs this command: `<command> --count <KEY>` before such a launch, and `<command> <KEY> <reply-file> <stream> <exit> <killed> <commentsAtLaunch>` once the run has ended. A flagged provider with no command is refused, never launched. Default: none, so only providers that need no poster launch.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "description": "A shell line run from the project root. With `--count <KEY>` it prints ONE JSON line, {\"comments\": <integer>}; with the six positional arguments it posts the reply as the card's one comment, makes the card's move, and prints ONE JSON line, {\"outcome\": <string>, ...}.",
           "type": "string",
           "minLength": 1
         }
@@ -234,10 +568,27 @@
       "description": "The done gate: `done` runs this command with AUTOLOOP_CARD set to the keys the slot holds, and is refused (exit 7) while it answers that the unit still has work for the session, which the tracker would hand straight back to the next one. `done --forced run-killed|environment|context` goes past it. Default: none, so `done` ends any session.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["command"],
+      "required": [
+        "command"
+      ],
       "properties": {
         "command": {
           "description": "A shell line run from the project root. It prints ONE JSON line, {\"open\": <boolean>, \"key\": <string>, \"reason\": <string>}; a failure or anything else lets the `done` through with a warning, so a check that cannot answer never traps a session.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "protectedPaths": {
+      "description": "The protected paths gate: after `integrate <KEY> merge` merges cleanly, this command is asked whether the branch changed a path the project protects. A held card is not integrated (`integrate` exits 5): it waits on a person. Default: none, so nothing is checked.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "description": "A shell line run from the project root with AUTOLOOP_CARD (the key), AUTOLOOP_CHANGED_PATHS_FILE (one repository-relative path per line), AUTOLOOP_CHANGED_PATHS_TRUNCATED (1 when the list was cut) and AUTOLOOP_CHANGED_HEAD set. It prints ONE JSON line, {\"held\": <boolean>, \"request\": <string>}; a failure or anything else stops the integration with exit 1, so an unchecked branch is never integrated.",
           "type": "string",
           "minLength": 1
         }
@@ -247,7 +598,9 @@
       "description": "What this machine cannot run, checked once by `start` before any session is launched. A non-zero exit prints its output as a warning; the loop starts anyway. Default: none.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["command"],
+      "required": [
+        "command"
+      ],
       "properties": {
         "command": {
           "description": "A shell line run from the project root; exit 0 when the machine can run everything the loop's cards may ask for.",
@@ -260,6 +613,108 @@
       "description": "How the prompt tells workers to run this skill's tool. Default: node .harness/skills/autoloop/scripts/autoloop.mjs.",
       "type": "string",
       "minLength": 1
+    },
+    "watcher": {
+      "description": "Overrides for the machine watcher (scripts/watch.mjs), a Windows-native daemon that detects a hung WSL and similar faults and repairs them one rung at a time. Optional: `start` installs it per user (`watch.mjs ensure`, no administrator) with a config derived from the project (tree, distro and repo from the UNC path; project, machine and Officium API from the backlog and autoloop configs). Keys set here win over the derived ones.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^\\$": {
+          "description": "A comment; ignored."
+        }
+      },
+      "properties": {
+        "enabled": {
+          "description": "false: `start` does not install or refresh the watcher. Default: true.",
+          "type": "boolean"
+        },
+        "tree": {
+          "description": "Ignored: the watcher always watches the tree it is installed from (kept so an older section still validates).",
+          "type": "string",
+          "minLength": 1
+        },
+        "distro": {
+          "description": "The WSL distro to probe and restart. Default: the one in the tree's UNC path.",
+          "type": "string",
+          "minLength": 1
+        },
+        "repo": {
+          "description": "The path inside the distro whose `ops/local-dev/after-wsl-restart.sh` snapshots and restores the machine. Default: the tree's own path.",
+          "type": "string",
+          "minLength": 1
+        },
+        "docker": {
+          "description": "Where the Docker engine lives: `wsl` (default) probes it with `wsl.exe -e docker info` and starts its service inside the distro as root; `windows` probes the Windows `docker` CLI. The watcher never launches Docker Desktop.",
+          "enum": ["wsl", "windows"]
+        },
+        "loopCli": {
+          "description": "The loop's CLI, relative to `tree`. Defaults to `.harness/skills/autoloop/scripts/autoloop.mjs`.",
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[\\w./-]+\\.mjs$"
+        },
+        "officiumUrl": {
+          "description": "Officium API base the fault line goes to (`<base>/officium/v1/...`). Default: OFFICIUM_API_URL, else the backlog config's `apiUrl`, else https://javadaba.com/api.",
+          "type": "string"
+        },
+        "projectId": {
+          "description": "Officium project id the fault is reported under.",
+          "type": "string"
+        },
+        "machine": {
+          "description": "The machine name the board shows.",
+          "type": "string"
+        },
+        "pollSeconds": {
+          "description": "Seconds between cycles. Default: 60.",
+          "type": "integer",
+          "minimum": 10
+        },
+        "snapshotMinutes": {
+          "description": "Minutes between snapshots of what is running. Default: 10.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "wslFailuresToAct": {
+          "description": "Consecutive failed WSL probes needed, besides the time window, to open a `wsl-hung` incident. Default: 3.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "wslHungMinutes": {
+          "description": "Minutes the WSL probe must keep failing with no answer before `wsl-hung` opens. Default: 10.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "wslHungMinutesUnderLoad": {
+          "description": "The same window while the loop was last seen paused for a heavy run. Default: 20.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "loopStaleMinutes": {
+          "description": "Minutes without a loop beat before the loop counts as stalled.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "devApiUrl": {
+          "description": "Dev API health URL probed each cycle. Default: the `healthUrl` the project's snapshot script reports; neither, no dev API probe.",
+          "type": "string"
+        },
+        "dockerDesktop": {
+          "description": "Path of Docker Desktop's executable, started when Docker is down.",
+          "type": "string"
+        },
+        "productionHost": {
+          "description": "Never contacted: a host the runner refuses.",
+          "type": "string"
+        },
+        "timeouts": {
+          "description": "Per-command hard timeouts in milliseconds, by probe or rung name.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1000
+          }
+        }
+      }
     }
   }
 }
